@@ -1,12 +1,16 @@
-"""TraderGPT cloud — free Hugging Face Gradio Space version.
+"""TraderGPT cloud signal service — Telegram bot + WebSocket/REST for the extension.
 
-Runs the trained 21-feature pixel model, exposes a Gradio API endpoint named `signal`,
-and runs the Telegram bot (long polling) when TELEGRAM_BOT_TOKEN is set as a Space secret.
+Runs the trained 21-feature pixel model (model.json) on sample rows sent by the
+extension, answers with BUY/SELL/WAIT, and broadcasts confident signals to Telegram
+subscribers. Deploy on Railway / Render / Fly.io / Hugging Face Spaces (Docker).
 
-API (Gradio 5):
-  POST https://<user>-<space>.hf.space/gradio_api/call/signal  {"data":["EUR/USD OTC","[...rows...]"]}
-  -> {"event_id": "..."} then GET .../gradio_api/call/signal/<event_id> (SSE) -> result JSON
+Env:
+  TELEGRAM_BOT_TOKEN   token from @BotFather (optional; without it only REST/WS works)
+  TELEGRAM_CHAT_IDS    comma-separated chat ids allowed to receive signals (optional)
+  MODEL_PATH           path to model.json (default: ./model.json)
+  SIGNAL_COOLDOWN      seconds between Telegram broadcasts per symbol (default 11)
 """
+import asyncio
 import json
 import os
 import threading
@@ -15,8 +19,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-import gradio as gr
 import numpy as np
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
 
 MODEL_PATH = Path(os.environ.get('MODEL_PATH', Path(__file__).with_name('model.json')))
 RAW_LAGS = (1, 2, 3, 5, 8, 13, 21, 34, 55)
@@ -30,17 +35,20 @@ MU = np.asarray(MODEL['mu'], dtype=np.float64)
 SD = np.asarray(MODEL['sd'], dtype=np.float64)
 LAYERS = [(np.asarray(l['w'], dtype=np.float64), np.asarray(l['b'], dtype=np.float64)) for l in MODEL['layers']]
 
+app = FastAPI(title='TraderGPT Cloud')
 subscribers = set(ALLOWED)
 last_broadcast = {}
 
 
 def features(rows):
+    """rows: list of {t, level} oldest→newest; needs 61 samples at ~300 ms cadence."""
     if len(rows) < 61:
         return None
     recent = rows[-61:]
     ts = np.asarray([float(r['t']) for r in recent])
     lv = np.asarray([float(r['level']) for r in recent])
-    if np.median(np.diff(ts)) > 0.45:
+    gaps = np.diff(ts)
+    if np.median(gaps) > 0.45:
         return None
     p21 = lv[-21:]
     sd21 = max(float(np.std(p21)), 1e-6)
@@ -100,6 +108,22 @@ def maybe_broadcast(symbol, result):
     broadcast(f'{symbol}: {direction} — model {conf * 100:.0f}%')
 
 
+def handle_update(update):
+    msg = update.get('message') or {}
+    chat = str((msg.get('chat') or {}).get('id', ''))
+    text = (msg.get('text') or '').strip().lower()
+    if not chat:
+        return
+    if text.startswith('/start'):
+        subscribers.add(chat)
+        telegram('sendMessage', chat_id=chat, text='TraderGPT signals on. Send /stop to pause, /status for model info.')
+    elif text.startswith('/stop'):
+        subscribers.discard(chat)
+        telegram('sendMessage', chat_id=chat, text='Signals paused.')
+    elif text.startswith('/status'):
+        telegram('sendMessage', chat_id=chat, text=f'TraderGPT cloud online. Model features: {len(MU)}. Subscribers: {len(subscribers)}.')
+
+
 def poll_telegram():
     if not TOKEN:
         return
@@ -109,50 +133,61 @@ def poll_telegram():
             res = telegram('getUpdates', offset=offset, timeout=25)
             for update in (res or {}).get('result', []):
                 offset = update['update_id'] + 1
-                msg = update.get('message') or {}
-                chat = str((msg.get('chat') or {}).get('id', ''))
-                text = (msg.get('text') or '').strip().lower()
-                if not chat:
-                    continue
-                if text.startswith('/start'):
-                    subscribers.add(chat)
-                    telegram('sendMessage', chat_id=chat, text='TraderGPT signals on. Send /stop to pause, /status for model info.')
-                elif text.startswith('/stop'):
-                    subscribers.discard(chat)
-                    telegram('sendMessage', chat_id=chat, text='Signals paused.')
-                elif text.startswith('/status'):
-                    telegram('sendMessage', chat_id=chat, text=f'TraderGPT cloud online. Model features: {len(MU)}. Subscribers: {len(subscribers)}.')
+                handle_update(update)
         except Exception as e:
             print('poll error', e, flush=True)
             time.sleep(3)
 
 
-if TOKEN:
-    threading.Thread(target=poll_telegram, daemon=True).start()
+@app.on_event('startup')
+def startup():
+    # Webhook mode is default (works on sleeping free hosts like Render). Set
+    # TELEGRAM_POLLING=1 to use long polling instead (e.g. on a VPS).
+    if TOKEN and os.environ.get('TELEGRAM_POLLING', '0') == '1':
+        threading.Thread(target=poll_telegram, daemon=True).start()
 
 
-def signal(symbol, rows_json):
+@app.post('/telegram/webhook')
+async def telegram_webhook(request: Request):
+    update = await request.json()
+    handle_update(update)
+    return {'ok': True}
+
+
+@app.get('/telegram/set_webhook')
+def set_webhook(request: Request):
+    url = str(request.base_url).rstrip('/') + '/telegram/webhook'
+    return telegram('setWebhook', url=url) or {'ok': False, 'error': 'TELEGRAM_BOT_TOKEN not set'}
+
+
+@app.get('/health')
+def health():
+    return {'ok': True, 'features': len(MU), 'telegram': bool(TOKEN), 'subscribers': len(subscribers)}
+
+
+class Sample(BaseModel):
+    symbol: str = 'EUR/USD OTC'
+    rows: list[dict]
+
+
+@app.post('/v1/signal')
+def signal(body: Sample):
+    result = predict(body.rows)
+    maybe_broadcast(body.symbol, result)
+    return {'symbol': body.symbol, **result}
+
+
+@app.websocket('/ws/extension')
+async def extension_ws(ws: WebSocket):
+    await ws.accept()
     try:
-        rows = json.loads(rows_json) if isinstance(rows_json, str) else rows_json
-    except Exception:
-        return json.dumps({'error': 'rows_json must be a JSON array of {t, level}'})
-    result = predict(rows or [])
-    maybe_broadcast(symbol or 'EUR/USD OTC', result)
-    return json.dumps({'symbol': symbol or 'EUR/USD OTC', **result})
-
-
-def status():
-    return json.dumps({'ok': True, 'features': len(MU), 'telegram': bool(TOKEN), 'subscribers': len(subscribers)})
-
-
-demo = gr.Interface(
-    fn=signal,
-    inputs=[gr.Textbox(label='Symbol', value='EUR/USD OTC'), gr.Textbox(label='Rows JSON (last 61 {t, level})', lines=4)],
-    outputs=gr.Textbox(label='Signal JSON'),
-    api_name='signal',
-    title='TraderGPT Cloud',
-    description='Send the last 61 chart samples as JSON to get BUY / SELL / WAIT. Telegram bot subscribes with /start.',
-)
-
-if __name__ == '__main__':
-    demo.launch(server_name='0.0.0.0', server_port=7860, ssr_mode=False)
+        while True:
+            msg = json.loads(await ws.receive_text())
+            if msg.get('type') == 'sample':
+                result = predict(msg.get('rows') or [])
+                maybe_broadcast(msg.get('symbol') or 'EUR/USD OTC', result)
+                await ws.send_text(json.dumps({'type': 'signal', **result}))
+            elif msg.get('type') == 'ping':
+                await ws.send_text(json.dumps({'type': 'pong'}))
+    except WebSocketDisconnect:
+        pass
