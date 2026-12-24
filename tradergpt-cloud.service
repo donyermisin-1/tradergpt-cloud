@@ -1,0 +1,14 @@
+[Unit]
+Description=TraderGPT Cloud signal service
+After=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/tradergpt
+EnvironmentFile=/opt/tradergpt/.env
+ExecStart=/opt/tradergpt/venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

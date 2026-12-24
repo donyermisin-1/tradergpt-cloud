@@ -216,9 +216,14 @@ def show_stats(chat):
 
 
 HELP = ("ℹ️ Commands:\n"
-        "/menu — open the menu\n/signals — latest signals\n/settings — symbols & confidence\n"
-        "/account — your account\n/stats — bot stats\n/stop — pause signals\n/start — resume signals\n\n"
-        "Auto signals are sent when the TraderGPT extension posts fresh chart samples to the cloud.")
+        "/app — open the TraderGPT Mini App\n/menu — open the menu\n/signals — latest signals\n"
+        "/settings — symbols & confidence\n/account — your account\n/stats — bot stats\n"
+        "/stop — pause signals\n/start — resume signals\n/terms — Terms of Service\n/privacy — Privacy Policy\n\n"
+        "Auto signals are sent when the TraderGPT extension posts fresh EUR/USD OTC chart samples to the cloud.")
+
+
+def app_button():
+    return {'inline_keyboard': [[{'text': '🚀 Open TraderGPT App', 'web_app': {'url': PUBLIC_URL + '/app'}}]]}
 
 
 def broadcast(symbol, result):
@@ -241,7 +246,7 @@ def broadcast(symbol, result):
                 continue
             if conf < float(u.get('min_conf', 0.58)):
                 continue
-            telegram('sendMessage', chat_id=chat, text=text)
+            telegram('sendMessage', chat_id=chat, text=text, reply_markup=app_button())
             u['received'] = int(u.get('received', 0)) + 1
             sent += 1
         except Exception as e:
@@ -305,6 +310,12 @@ def handle_update(update):
         u['enabled'] = True
         save_state()
         send_menu(chat, f"✅ TraderGPT signals ON for {u['name']}.\n\n" + menu_text(chat))
+    elif text.startswith('/app'):
+        telegram('sendMessage', chat_id=chat, text='📱 Open the TraderGPT Mini App:', reply_markup=app_button())
+    elif text.startswith('/terms'):
+        telegram('sendMessage', chat_id=chat, text='📄 Terms of Service: ' + PUBLIC_URL + '/terms')
+    elif text.startswith('/privacy'):
+        telegram('sendMessage', chat_id=chat, text='🔒 Privacy Policy: ' + PUBLIC_URL + '/privacy')
     elif text.startswith('/menu') or text.startswith('/help'):
         send_menu(chat)
     elif text.startswith('/signals'):
@@ -437,6 +448,18 @@ def startup():
     if TOKEN:
         try:
             set_menu_button()
+            telegram('setMyCommands', commands=json.dumps([
+                {'command': 'start', 'description': 'Start / resume signals'},
+                {'command': 'app', 'description': 'Open the TraderGPT Mini App'},
+                {'command': 'signals', 'description': 'Latest signals'},
+                {'command': 'settings', 'description': 'Symbols & confidence'},
+                {'command': 'account', 'description': 'Your account'},
+                {'command': 'stats', 'description': 'Bot statistics'},
+                {'command': 'stop', 'description': 'Pause signals'},
+                {'command': 'help', 'description': 'Help'},
+                {'command': 'terms', 'description': 'Terms of Service'},
+                {'command': 'privacy', 'description': 'Privacy Policy'},
+            ]))
         except Exception as e:
             print('menu button error', e, flush=True)
     if TOKEN and os.environ.get('TELEGRAM_POLLING', '0') == '1':
