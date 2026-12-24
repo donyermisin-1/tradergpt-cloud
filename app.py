@@ -16,6 +16,8 @@ Env:
   SIGNAL_COOLDOWN      seconds between broadcasts per symbol (default 11)
   TELEGRAM_POLLING     "1" to enable long polling instead of webhook
 """
+import hashlib
+import hmac
 import json
 import os
 import tempfile
@@ -25,9 +27,12 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import numpy as np
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 MODEL_PATH = Path(os.environ.get('MODEL_PATH', Path(__file__).with_name('model.json')))
@@ -38,6 +43,8 @@ COOLDOWN = float(os.environ.get('SIGNAL_COOLDOWN', '11'))
 TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
 ALLOWED = {c.strip() for c in os.environ.get('TELEGRAM_CHAT_IDS', '').split(',') if c.strip()}
 SYMBOLS = ['EUR/USD OTC', 'GBP/USD OTC', 'AUD/USD OTC', 'USD/JPY OTC', 'BTC/USD OTC']
+PUBLIC_URL = os.environ.get('PUBLIC_URL', 'https://tradergpt-cloud.onrender.com').rstrip('/')
+STATIC_DIR = Path(__file__).with_name('static')
 
 MODEL = json.loads(MODEL_PATH.read_text())
 MU = np.asarray(MODEL['mu'], dtype=np.float64)
@@ -45,6 +52,8 @@ SD = np.asarray(MODEL['sd'], dtype=np.float64)
 LAYERS = [(np.asarray(l['w'], dtype=np.float64), np.asarray(l['b'], dtype=np.float64)) for l in MODEL['layers']]
 
 app = FastAPI(title='TraderGPT Cloud')
+if STATIC_DIR.is_dir():
+    app.mount('/static', StaticFiles(directory=STATIC_DIR), name='static')
 STATE = {'users': {}, 'signals': {}, 'sent': 0}
 last_broadcast = {}
 
@@ -148,11 +157,13 @@ def keyboard(rows):
 
 
 def main_menu():
-    return keyboard([
-        [('📈 Latest Signals', 'menu:signals'), ('🔔 Auto Signals', 'menu:toggle')],
-        [('⚙️ Settings', 'menu:settings'), ('👤 Account', 'menu:account')],
-        [('📊 Stats', 'menu:stats'), ('ℹ️ Help', 'menu:help')],
-    ])
+    return {'inline_keyboard': [
+        [{'text': '🚀 Open TraderGPT App', 'web_app': {'url': PUBLIC_URL + '/app'}}],
+        [{'text': '📈 Latest Signals', 'callback_data': 'menu:signals'}, {'text': '🔔 Auto Signals', 'callback_data': 'menu:toggle'}],
+        [{'text': '⚙️ Settings', 'callback_data': 'menu:settings'}, {'text': '👤 Account', 'callback_data': 'menu:account'}],
+        [{'text': '📊 Stats', 'callback_data': 'menu:stats'}, {'text': 'ℹ️ Help', 'callback_data': 'menu:help'}],
+        [{'text': 'Terms', 'url': PUBLIC_URL + '/terms'}, {'text': 'Privacy', 'url': PUBLIC_URL + '/privacy'}],
+    ]}
 
 
 def settings_menu(chat):
@@ -327,12 +338,107 @@ def poll_telegram():
             time.sleep(3)
 
 
+def validate_init_data(init_data):
+    """Verify Telegram WebApp initData HMAC (https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)."""
+    if not init_data or not TOKEN:
+        return None
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        received = pairs.pop('hash', None)
+        if not received:
+            return None
+        check = '\n'.join(f'{k}={v}' for k, v in sorted(pairs.items()))
+        secret = hmac.new(b'WebAppData', TOKEN.encode(), hashlib.sha256).digest()
+        calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calc, received):
+            return None
+        return json.loads(pairs.get('user', '{}'))
+    except Exception:
+        return None
+
+
+def auth_user(init_data):
+    user = validate_init_data(init_data)
+    if user:
+        chat = str(user.get('id'))
+        return chat, user_for(chat, user.get('first_name') or user.get('username'))
+    if os.environ.get('ALLOW_ANON', '1') == '1':
+        return 'web-demo', user_for('web-demo', 'Guest')
+    return None, None
+
+
+class AuthBody(BaseModel):
+    initData: str = ''
+
+
+class SettingsBody(AuthBody):
+    enabled: bool | None = None
+    symbols: list[str] | None = None
+    min_conf: float | None = None
+
+
+def set_menu_button():
+    if not TOKEN:
+        return None
+    return telegram('setChatMenuButton', menu_button=json.dumps(
+        {'type': 'web_app', 'text': 'Open App', 'web_app': {'url': PUBLIC_URL + '/app'}}))
+
+
+@app.get('/app')
+def mini_app():
+    return FileResponse(STATIC_DIR / 'index.html')
+
+
+@app.get('/terms')
+def terms_page():
+    return FileResponse(STATIC_DIR / 'terms.html')
+
+
+@app.get('/privacy')
+def privacy_page():
+    return FileResponse(STATIC_DIR / 'privacy.html')
+
+
+@app.post('/api/me')
+def api_me(body: AuthBody):
+    chat, u = auth_user(body.initData)
+    if not u:
+        raise HTTPException(401, 'Invalid Telegram initData')
+    return {'user': {'chat': chat, **u}, 'symbols': SYMBOLS, 'signals': STATE['signals'],
+            'stats': {'sent': STATE.get('sent', 0), 'users': len(STATE['users'])}}
+
+
+@app.post('/api/settings')
+def api_settings(body: SettingsBody):
+    chat, u = auth_user(body.initData)
+    if not u:
+        raise HTTPException(401, 'Invalid Telegram initData')
+    if body.enabled is not None:
+        u['enabled'] = bool(body.enabled)
+    if body.symbols is not None:
+        u['symbols'] = [s for s in body.symbols if s in SYMBOLS]
+    if body.min_conf is not None:
+        u['min_conf'] = max(0.5, min(0.95, float(body.min_conf)))
+    save_state()
+    return {'user': {'chat': chat, **u}}
+
+
+@app.get('/telegram/set_menu')
+def set_menu():
+    return set_menu_button() or {'ok': False, 'error': 'TELEGRAM_BOT_TOKEN not set'}
+
+
 @app.on_event('startup')
 def startup():
     load_state()
     for chat in ALLOWED:
         user_for(chat)
     save_state()
+    if TOKEN:
+        try:
+            set_menu_button()
+        except Exception as e:
+            print('menu button error', e, flush=True)
     if TOKEN and os.environ.get('TELEGRAM_POLLING', '0') == '1':
         threading.Thread(target=poll_telegram, daemon=True).start()
 

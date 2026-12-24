@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>TraderGPT</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand"><div class="logo">T</div><div><h1>Trader<span>GPT</span></h1><small id="greeting">Loading…</small></div></div>
+    <div class="pill" id="statusPill"><i></i><span>Connecting</span></div>
+  </header>
+
+  <main>
+    <section class="view" id="view-signals">
+      <div class="hero card">
+        <div class="hero-head"><div><small>LIVE MODEL</small><h2 id="heroTitle">Waiting for signals</h2></div><span class="badge" id="heroBadge">21 features</span></div>
+        <p id="heroSub">Signals appear here when the TraderGPT extension sends chart samples to the cloud.</p>
+        <div class="hero-actions"><button class="btn primary" id="refreshBtn">Refresh signals</button><button class="btn ghost" id="toggleBtn">Auto: ON</button></div>
+      </div>
+      <h3 class="section-title">Latest signals</h3>
+      <div id="signalList" class="list"></div>
+      <div class="card note">
+        <b>How signals work</b>
+        <p>The model reads the last 61 chart samples (~18 s) and outputs BUY / SELL / WAIT. Only confident signals (≥58% / ≤42%) are sent.</p>
+      </div>
+    </section>
+
+    <section class="view" id="view-settings" hidden>
+      <div class="card">
+        <h2>Auto signals</h2>
+        <p class="muted">Receive Telegram messages when the model fires.</p>
+        <label class="row switch-row"><span>Enabled</span><input type="checkbox" id="enabledToggle"><i class="switch"></i></label>
+      </div>
+      <div class="card">
+        <h2>Symbols</h2>
+        <p class="muted">Choose which markets you want signals for.</p>
+        <div id="symbolChips" class="chips"></div>
+      </div>
+      <div class="card">
+        <h2>Minimum confidence</h2>
+        <p class="muted">Only send signals at or above this confidence.</p>
+        <div class="seg" id="confSeg">
+          <button data-conf="0.55">55%</button><button data-conf="0.58">58%</button><button data-conf="0.60">60%</button><button data-conf="0.65">65%</button>
+        </div>
+      </div>
+      <button class="btn primary wide" id="saveBtn">Save settings</button>
+    </section>
+
+    <section class="view" id="view-account" hidden>
+      <div class="card profile">
+        <div class="avatar" id="avatar">T</div>
+        <div><h2 id="accName">Trader</h2><small id="accPlan">Free plan</small></div>
+      </div>
+      <div class="grid2">
+        <div class="card stat"><small>Signals received</small><b id="statReceived">0</b></div>
+        <div class="card stat"><small>Bot signals sent</small><b id="statSent">0</b></div>
+        <div class="card stat"><small>Symbols on</small><b id="statSymbols">0</b></div>
+        <div class="card stat"><small>Min confidence</small><b id="statConf">58%</b></div>
+      </div>
+      <div class="card">
+        <h2>Account</h2>
+        <div class="kv"><span>Chat ID</span><b id="accChat">—</b></div>
+        <div class="kv"><span>Joined</span><b id="accJoined">—</b></div>
+        <div class="kv"><span>Auto signals</span><b id="accAuto">ON</b></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-info" hidden>
+      <div class="card">
+        <h2>Help</h2>
+        <p class="muted">TraderGPT Cloud runs a small trained model on chart samples sent by the TraderGPT browser extension. It never sees your broker password and never places trades itself.</p>
+        <ul class="bullets">
+          <li>Open the extension on Pocket Option and start analysis.</li>
+          <li>Samples stream to the cloud; confident signals are pushed here and to Telegram.</li>
+          <li>Use the Settings tab to pick symbols and confidence.</li>
+        </ul>
+      </div>
+      <div class="card links">
+        <a href="/terms" target="_blank">Terms of Service</a>
+        <a href="/privacy" target="_blank">Privacy Policy</a>
+      </div>
+      <div class="card note">
+        <b>Risk notice</b>
+        <p>Trading binary options involves substantial risk. Signals are informational only and are not financial advice. Past accuracy does not guarantee future results.</p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button data-view="signals" class="active"><span>📈</span>Signals</button>
+    <button data-view="settings"><span>⚙️</span>Settings</button>
+    <button data-view="account"><span>👤</span>Account</button>
+    <button data-view="info"><span>ℹ️</span>Info</button>
+  </nav>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
