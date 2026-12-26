@@ -5,27 +5,27 @@
 <body><div class="legal">
 <a class="back" href="/app">← Back to TraderGPT</a>
 <h1>Trader<span>GPT</span> — Privacy Policy</h1>
-<div class="updated">Last updated: December 24, 2026</div>
-<p>This policy explains what data TraderGPT collects when you use the Telegram bot, Mini App, cloud API, and browser extension.</p>
+<div class="updated">Last updated: December 26, 2026</div>
+<p>This policy explains what data TraderGPT collects when you use the Telegram bot, Mini App and cloud API.</p>
 <h2>1. Data we collect</h2>
 <ul>
-<li><b>Telegram account data:</b> your numeric chat ID, first name, and username (if provided) — used to identify your account and deliver signals.</li>
-<li><b>Settings:</b> chosen symbols, minimum confidence, and whether auto signals are enabled.</li>
-<li><b>Chart samples:</b> the last 61 chart level samples (timestamp + pixel level) sent by the extension to compute a signal. They are used only for inference and are not linked to your identity.</li>
+<li><b>Telegram account data:</b> your numeric chat ID identifies the alert subscription. The Mini App can display your Telegram first name without saving it.</li>
+<li><b>Settings:</b> whether you enabled alerts and your subscription date.</li>
+<li><b>Service status:</b> the latest EUR/USD OTC evaluation, timestamps and recent Telegram update IDs for duplicate suppression. No user charts are requested.</li>
 <li><b>Usage counters:</b> number of signals sent/received.</li>
 </ul>
 <h2>2. What we do NOT collect</h2>
-<p>We do not receive or store your Pocket Option login, password, payment details, brokerage balance, or trade history. The extension never sends broker credentials to the cloud.</p>
+<p>We do not receive or store your Pocket Option login, password, payment details, brokerage balance, or trade history. The cloud bot has no trading connection to your broker.</p>
 <h2>3. How data is used</h2>
 <p>Data is used solely to operate the Service: authenticate your Telegram account, apply your settings, compute signals, and send notifications. We do not sell your data or use it for advertising.</p>
 <h2>4. Storage and retention</h2>
-<p>Account settings and signal state are stored on the hosting provider’s server (Render) in a temporary state file and may be reset when the service redeploys. Chart samples are processed in memory and not persisted by the cloud service.</p>
+<p>Render processes alerts. Account settings, counters and the latest evaluation are encrypted on Render before storage in Cloudflare D1. Records are kept until deletion or reset. Recent update IDs roll off after 128 updates. Cloud provider backups and operational logs can persist independently. Candle data is used in memory, not archived.</p>
 <h2>5. Third parties</h2>
-<p>The Service uses Telegram (for messaging and Mini App authentication) and Render (hosting). Their privacy policies apply to their platforms.</p>
+<p>The Service uses Telegram (for messaging and Mini App authentication) Render (hosting), Cloudflare (scheduling and encrypted storage), and OTCFeed (market data, without your Telegram ID). Their privacy policies apply to their platforms.</p>
 <h2>6. Security</h2>
 <p>Telegram Mini App requests are verified using Telegram’s initData HMAC signature. No method of transmission or storage is 100% secure; use the Service at your own risk.</p>
 <h2>7. Your choices</h2>
-<p>You can pause signals with /stop or the Settings tab, and you can request deletion of your account data by contacting the bot operator. Deleting the bot chat does not automatically delete stored settings.</p>
+<p>You can pause signals with /stop or the Settings tab, and delete your subscription with /delete. Deleting the bot chat does not automatically delete stored settings.</p>
 <h2>8. Children</h2>
 <p>The Service is not intended for anyone under 18 and we do not knowingly collect data from children.</p>
 <h2>9. Changes</h2>

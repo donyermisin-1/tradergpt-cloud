@@ -1,0 +1,13 @@
+.venv/
+*.dpapi
+*.pem
+*.key
+.env
+.env.*
+.dev.vars*
+__pycache__/
+*.pyc
+.wrangler/
+clock/wrangler.toml
+*state*.json
+*.log

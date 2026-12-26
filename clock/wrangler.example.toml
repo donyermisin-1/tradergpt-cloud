@@ -1,0 +1,13 @@
+name = "tradergpt-otc-clock"
+main = "worker.mjs"
+compatibility_date = "2026-10-01"
+workers_dev = true
+preview_urls = false
+[observability]
+enabled = false
+[triggers]
+crons = ["1,31 * * * *"]
+[[d1_databases]]
+binding = "DB"
+database_name = "tradergpt-otc-state"
+database_id = "REPLACE_WITH_D1_ID"

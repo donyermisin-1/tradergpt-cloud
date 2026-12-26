@@ -98,3 +98,14 @@ input:checked+.switch:after{transform:translateX(21px);background:var(--gold)}
 @keyframes shimmer{to{background-position:-200% 0}}
 @media (max-width:360px){:root{--pad:13px;--gap:10px}.hero h2{font-size:20px}.grid2{gap:8px}}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+.pill:not(.ok) i{background:var(--gold);box-shadow:none;animation:none}
+.outlook{margin:24px 0 0;font-size:clamp(36px,11vw,56px);line-height:1.1;font-weight:800;letter-spacing:-.04em;color:var(--gold)}
+.outlook.up{color:var(--mint)}.outlook.down{color:var(--red)}
+.kv b{font-variant-numeric:tabular-nums;text-align:right}
+.note p+p{margin-top:10px}
+#accName{overflow-wrap:anywhere}
+.switch-row input:focus-visible+.switch,button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.switch-row input:disabled+.switch{opacity:.45}
+#statusPill{flex-shrink:0}
+@media(max-width:365px){#greeting{max-width:144px}.brand{gap:6px}.top{padding-inline:10px}.logo{width:32px;height:32px}.kv{font-size:12px}}
