@@ -53,7 +53,9 @@ function renderCheck(error) {
   $('barTime').textContent = valid ? time(s.last_closed_at) : '—';
   $('checkTime').textContent = time(state?.latest_check);
   $('expires').textContent = valid ? time(s.expires) : '—';
-  $('next').textContent = connected ? time(state.next_scan) : '—';
+  $('next').textContent = connected ? (state.next_scan <= state.server_time + elapsed
+    ? 'Due now' : time(state.next_scan)) : '—';
+  $('source').textContent = !connected ? '—' : 'OTCFeed' + (s.tier === 'preview' ? ' · Preview' : '');
 }
 
 function renderUser() {
@@ -72,6 +74,11 @@ function renderUser() {
   $('joined').textContent = u?.joined || '—';
   $('settingsHint').textContent = writable ? 'Send me a Telegram alert when the rule indicates HIGHER or LOWER.' :
     'Open this app from the Telegram bot to change alerts.';
+  const username = state?.bot_username || '';
+  const start = state?.read_only && /^[a-zA-Z0-9_]{5,32}$/.test(username);
+  if (start) $('startLink').href = 'https://t.me/' + username + '?start=otc';
+  $('startLink').hidden = $('startHint').hidden = !start;
+  $('toggleBtn').hidden = !!start;
   $('toggleBtn').textContent = writable ? 'Alerts: ' + (enabled ? 'ON' : 'OFF') : 'Read-only';
   for (const id of ['enabledToggle', 'saveBtn', 'toggleBtn']) $(id).disabled = !writable || saving;
   if (!dirty) $('enabledToggle').checked = !!enabled;

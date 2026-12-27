@@ -57,7 +57,11 @@ def current(state, now):
     slot = market.bucket(now)
     last = state.get("latest")
     if not last or last["slot"] != slot or not last["checked_at"] <= now < last["expires"]:
+        if now - slot > market.MAX_LAG:
+            return market.wait(slot, "No fresh check this interval", 0)
         return market.wait(slot, "Awaiting this half-hour's check", 0)
+    if last["reason"] == "Checking the new interval" and now - slot > market.MAX_LAG:
+        return market.wait(slot, "Check interrupted; waiting for next interval", 0)
     return last
 
 
@@ -122,6 +126,10 @@ class Bot:
         self.api_key, self.allowed = api_key, allowed
         self.vault = Vault(token, client)
         self.webhook_key = derive(token, "telegram-webhook").hex()
+        # An explicit credential rejection stays blocked across restarts until
+        # an operator changes the credential. Never keep retrying a denied request.
+        self.feed_identity = hmac.digest(derive(token, "feed-configuration"),
+                                         api_key.encode(), "sha256").hex()
         self.webhook_ok = False
         self.menu_ok = False
         self.username = None
@@ -141,6 +149,10 @@ class Bot:
             obj = r.json()
             if r.status_code == 200 and isinstance(obj, dict) and obj.get("ok") is True:
                 return obj
+            if r.status_code == 429 and isinstance(obj, dict):
+                delay = (obj.get("parameters") or {}).get("retry_after")
+                if type(delay) is int and 0 < delay <= 30:
+                    return {"ok": False, "code": 429, "retry_after": delay}
             return {"ok": False, "code": r.status_code}
         except (httpx.HTTPError, ValueError):
             return {}
@@ -173,9 +185,11 @@ class Bot:
             except StorageError:
                 pass  # First-ever deployment must pair before the first scan.
         await asyncio.gather(load(), self.setup())
-        if not self.webhook_ok or not self.menu_ok:
-            await asyncio.sleep(12)
-            await self.setup()
+        for delay in (12, 40, 90):
+            if self.webhook_ok and self.menu_ok and self.vault.ready:
+                return
+            await asyncio.sleep(delay)
+            await asyncio.gather(load(), self.setup())
 
     async def receive(self, update):
         callback = update.get("callback_query")
@@ -245,8 +259,11 @@ class Bot:
                     return "duplicate"
                 s["claim"] = slot
                 s["last_clock"] = now
+                if s["auth_block"] == self.feed_identity:
+                    s["latest"] = market.wait(slot, "Feed authorization required", now)
+                    return "paused"
                 if s["paused_until"] > now:
-                    s["latest"] = market.wait(slot, "Daily quota paused", now)
+                    s["latest"] = market.wait(slot, "Feed quota paused", now)
                     return "paused"
                 s["latest"] = market.wait(slot, "Checking the new interval", now)
                 return "claimed"
@@ -261,8 +278,16 @@ class Bot:
                     return []
                 s["checks"] += 1
                 s["latest"] = signal
+                # Store no prices, chat IDs or actionable old directions in diagnostics.
+                s["recent"] = (s["recent"] + [{
+                    "slot": slot, "checked_at": signal["checked_at"],
+                    "result": ("directional" if signal["side"] else "wait") if signal["valid"]
+                              else signal["reason"],
+                }])[-48:]
+                s["auth_block"] = self.feed_identity if signal.get("authorization_required") else None
                 if signal["reason"] == "Feed quota reached":
-                    s["paused_until"] = (slot // 86400 + 1) * 86400
+                    s["paused_until"] = (signal["checked_at"] + signal["retry_after"]
+                                         if signal.get("retry_after") else (slot // 86400 + 1) * 86400)
                 if signal["valid"]:
                     s["evaluations"] += 1
                 if not signal["side"]:
@@ -284,8 +309,18 @@ class Bot:
             user = self.vault.state["users"].get(chat)
             if not user or not user["enabled"] or not self.permits(chat):
                 continue
-            res = await self.telegram("sendMessage", chat_id=chat, text=summary(signal),
-                                      reply_markup={"inline_keyboard": [[app_button()]]})
+            params = {"chat_id": chat, "text": summary(signal),
+                      "reply_markup": {"inline_keyboard": [[app_button()]]}}
+            res = await self.telegram("sendMessage", **params)
+            # Telegram explicitly rejected a rate-limited request. Retry only
+            # this definite non-delivery and only if the alert is still fresh.
+            delay = res.get("retry_after")
+            if delay and self.clock() + delay - signal["slot"] < market.MAX_LAG:
+                await asyncio.sleep(delay)
+                state = await self.vault.read(force=True)
+                if (state["users"].get(chat, {}).get("enabled") and
+                        0 <= self.clock() - signal["slot"] <= market.MAX_LAG):
+                    res = await self.telegram("sendMessage", **params)
             if res.get("ok") is True and isinstance(res.get("result"), dict) and res["result"].get("message_id"):
                 accepted.append(chat)
             else:

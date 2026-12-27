@@ -20,6 +20,10 @@ PARAMS = {"symbol": INSTRUMENT, "broker": BROKER}
 class NoData(Exception):
     """Only fixed, non-sensitive reasons should be exposed to clients."""
 
+    def __init__(self, message, **details):
+        super().__init__(message)
+        self.details = details
+
 
 def bucket(now):
     return int(now // INTERVAL) * INTERVAL
@@ -30,16 +34,13 @@ def number(value):
 
 
 def live_status(payload, now):
-    if (not isinstance(payload, dict) or payload.get("ok") is not True or
-            payload.get("sandbox") or not isinstance(payload.get("symbols"), list)):
+    # /quality accepts one symbol. Never fetch a multi-pair market list.
+    if (not isinstance(payload, dict) or payload.get("ok") is not True or payload.get("sandbox") or
+            payload.get("symbol") != INSTRUMENT or payload.get("broker") != BROKER):
         raise NoData("Market status unavailable")
-    records = [x for x in payload["symbols"] if isinstance(x, dict) and x.get("symbol") == INSTRUMENT]
-    if len(records) != 1:
-        raise NoData("Missing or ambiguous instrument status")
-    row = records[0]
-    if row.get("broker", BROKER) != BROKER or row.get("status") != "LIVE":
+    if payload.get("status") != "LIVE":
         raise NoData("Market closed or feed not live")
-    stamp = row.get("updated")
+    stamp = payload.get("updated")
     if not number(stamp) or not -5 <= now - stamp <= 30:
         raise NoData("Quote is stale")
     return int(stamp)
@@ -67,7 +68,7 @@ def closed_bars(payload, slot):
     for i, row in enumerate(bars):
         if (not isinstance(row, dict) or row.get("time") != slot - (LOOKBACK - i) * INTERVAL or
                 row.get("complete") is not True or row.get("forming")):
-            raise NoData("Gap or incomplete candle")
+            raise NoData("Gap or incomplete candle", gap_at=slot - (LOOKBACK - i) * INTERVAL)
         values = [row.get(k) for k in ("open", "high", "low", "close")]
         if not all(number(v) and 0 < v < 10 for v in values):
             raise NoData("Invalid candle")
@@ -106,8 +107,11 @@ async def request(client, path, params, key=""):
     headers = {"Authorization": "Bearer " + key} if key else {}
     r = await client.get(BASE + path, params=params, headers=headers, timeout=9, follow_redirects=False)
     if r.status_code in (401, 403):
-        raise NoData("Feed authorization required")
+        raise NoData("Feed authorization required", authorization_required=True)
     if r.status_code == 429:
+        delay = r.headers.get("retry-after", "")
+        if delay.isdecimal() and len(delay) <= 6 and int(delay) > 0:
+            raise NoData("Feed quota reached", retry_after=int(delay))
         raise NoData("Feed quota reached")
     if r.status_code != 200 or len(r.content) > 512000:
         raise NoData("Feed temporarily unavailable")
@@ -120,7 +124,7 @@ async def scan(client, slot, api_key="", clock=time.time):
     if not 0 <= now - slot <= MAX_LAG:
         return wait(slot, "Outside the fresh scan window", now)
     try:
-        status = await request(client, "freshness", PARAMS)
+        status = await request(client, "quality", PARAMS)
         stamp = live_status(status, clock())
         data = await request(client, "candles", {**PARAMS, "tf": "30m", "limit": LOOKBACK + 1}, api_key)
         now = clock()
@@ -132,7 +136,6 @@ async def scan(client, slot, api_key="", clock=time.time):
                 "checked_at": int(now), "valid": True, "quote_at": stamp,
                 "last_closed_at": slot, "bars": len(bars), "tier": data["tier"]}
     except NoData as exc:
-        reason = str(exc)
+        return wait(slot, str(exc), clock(), **exc.details)
     except (ValueError, TypeError, KeyError, OverflowError, httpx.HTTPError):
-        reason = "No reliable feed response"
-    return wait(slot, reason, clock())
+        return wait(slot, "No reliable feed response", clock())

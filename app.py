@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from contextlib import asynccontextmanager, suppress
 import hashlib
 import hmac
@@ -134,12 +135,13 @@ def overview(bot):
         next_scan = sig["expires"] + 60
     else:
         next_scan = market.bucket(now) + 60
-        if next_scan < now - market.MAX_LAG:
+        if now - market.bucket(now) > market.MAX_LAG:
             next_scan += market.INTERVAL
     return {
         "symbol": market.SYMBOL, "broker": "Pocket Option", "instrument": market.INSTRUMENT,
         "provider": "OTCFeed", "period_seconds": market.INTERVAL, "algorithm": "trend-4-12",
         "server_time": now, "next_scan": next_scan, "evaluation": sig,
+        "bot_username": bot.username,
         "latest_check": s["latest"]["checked_at"] if s.get("latest") else None,
         "checks": s["checks"], "valid_checks": s["evaluations"], "signals": s["signals"],
         "telegram_accepted": s["sent"], "telegram_failed": s["failed"],
@@ -154,7 +156,9 @@ async def health(request: Request):
     data = overview(bot)
     return {"ok": True, "release": RELEASE, "mode": "independent-otc", "boot": bot.boot,
             "configured": bool(bot.token), "webhook_verified": bot.webhook_ok, "menu": bot.menu_ok,
-            "bot_username": bot.username, "last_clock": s["last_clock"],
+            "last_clock": s["last_clock"], "paused_until": s["paused_until"] or None,
+            "recent_checks": dict(Counter(row["result"] for row in s["recent"])),
+            "recent_slots": len(s["recent"]),
             "active_subscribers": sum(1 for c, u in s["users"].items()
                                       if u["enabled"] and bot.permits(c)),
             "ready": bot.vault.ready and bot.webhook_ok and data["evaluation"]["valid"], **data}

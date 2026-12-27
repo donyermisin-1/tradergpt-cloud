@@ -23,12 +23,19 @@ function equal(a, b) {
 
 async function render(env, path, method) {
   if (!valid(env.SCAN_SECRET)) throw Error("not_configured");
-  const res = await fetch(ORIGIN + path, {
-    method, redirect: "error", signal: AbortSignal.timeout(100000),
-    headers: { Authorization: "Bearer " + env.SCAN_SECRET, "Cache-Control": "no-store" }
-  });
+  let res;
+  try {
+    res = await fetch(ORIGIN + path, {
+      method, redirect: "manual",
+      headers: { Authorization: "Bearer " + env.SCAN_SECRET, "Cache-Control": "no-store",
+                 Accept: "application/json", "User-Agent": "TraderGPT-OTC-Clock/1.0" }
+    });
+  } catch (err) {
+    throw Error(err.name === "TypeError" ? "transport_error" : "fetch_error");
+  }
   if (!res.ok) throw Error("render_" + res.status);
-  return res.json();
+  if (!res.headers.get("content-type")?.includes("application/json")) throw Error("not_json");
+  try { return await res.json(); } catch { throw Error("json_parse_error"); }
 }
 
 // Trust on first use, only from the fixed HTTPS Render deployment. Never
@@ -69,7 +76,10 @@ async function dispatch(env, kind, start) {
     "INSERT OR REPLACE INTO heartbeat(kind,started,result) VALUES(?,?,'running')"
   ).bind(kind, start).run();
   let result = "failed", slot = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // A sleeping web service can take over a minute to accept its first
+  // request. The Render-side claim makes transport retries idempotent.
+  const delays = [8000, 16000, 32000, 40000];
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {
       await pair(env);
       const reply = await render(env, "/internal/scan", "POST");
@@ -79,10 +89,11 @@ async function dispatch(env, kind, start) {
       slot = reply.slot;
       break;
     } catch (e) {
-      result = /^(render_\d{3}|invalid_reply|not_configured|pair_failed)$/.test(e.message)
+      result = /^(render_\d{3}|invalid_reply|not_configured|pair_failed|transport_error|fetch_error|not_json|json_parse_error)$/.test(e.message)
         ? e.message : "network_error";
-      if (result === "not_configured" || result === "render_403" || attempt === 2) break;
-      await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 8000));
+      if (result === "not_configured" || result === "render_403" || attempt === delays.length ||
+          now() - start > 180) break;
+      await new Promise(resolve => setTimeout(resolve, delays[attempt]));
     }
   }
   await env.DB.prepare(

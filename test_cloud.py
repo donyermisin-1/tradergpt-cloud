@@ -4,9 +4,7 @@ import copy
 import hashlib
 import hmac
 import json
-import os
 import unittest
-from types import SimpleNamespace
 from urllib.parse import urlencode
 from unittest.mock import patch
 
@@ -38,7 +36,7 @@ def bars(direction=1, slot=SLOT):
 
 
 def status(now=NOW):
-    return dict(ok=True, symbols=[dict(symbol=market.INSTRUMENT, status="LIVE", updated=now - 1)])
+    return dict(ok=True, symbol=market.INSTRUMENT, broker=market.BROKER, status="LIVE", updated=now - 1)
 
 
 def auth(now=NOW):
@@ -63,6 +61,8 @@ class Services:
         self.direction = 1
         self.reject = False
         self.quota = False
+        self.auth_error = False
+        self.limited = False
         self.store_down = False
         self.client = httpx.AsyncClient(transport=httpx.MockTransport(self.reply))
 
@@ -85,12 +85,15 @@ class Services:
         if req.url.host == "otcfeed.com":
             assert req.url.params["symbol"] == "po.EURUSD_otc"
             assert req.url.params["broker"] == "pocketoption"
-            if req.url.path == "/v1/freshness":
+            if req.url.path == "/v1/quality":
+                assert "authorization" not in req.headers
                 return ok(status(self.now))
             assert req.url.path == "/v1/candles" and req.url.params["tf"] == "30m"
             self.candle_requests += 1
             if self.quota:
                 return httpx.Response(429)
+            if self.auth_error:
+                return httpx.Response(403)
             return ok(bars(self.direction, market.bucket(self.now)))
         if req.url.host == "api.telegram.org":
             body = json.loads(req.content)
@@ -98,6 +101,9 @@ class Services:
             if req.url.path.endswith("sendMessage"):
                 if self.reject:
                     return httpx.Response(403, json={"ok": False})
+                if self.limited:
+                    self.limited = False
+                    return httpx.Response(429, json={"ok":False, "parameters":{"retry_after": 2}})
                 return ok({"ok": True, "result": {"message_id": 11}})
             if req.url.path.endswith("getMe"):
                 return ok({"ok": True, "result": {"username": "TestBot"}})
@@ -138,8 +144,8 @@ class DataTests(unittest.TestCase):
 
     def test_freshness(self):
         for s in [status(NOW - 40), status(NOW + 20), {"ok": True, "symbols": []},
-                  dict(ok=True, symbols=status()["symbols"] * 2),
-                  dict(ok=True, symbols=[{**status()["symbols"][0], "status": "CLOSED"}])]:
+                  {**status(), "broker": "another"}, {**status(), "symbol": "EURUSD_otc"},
+                  {**status(), "sandbox": True}, {**status(), "status": "CLOSED"}]:
             with self.assertRaises(market.NoData):
                 market.live_status(s, NOW)
 
@@ -213,6 +219,59 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.net.now += 1800
         self.assertEqual((await self.bot.run())[0], "paused")
         self.assertEqual(self.net.candle_requests, 1)
+
+    async def test_credential_denial_blocks_future_retries(self):
+        self.net.auth_error = True
+        await self.bot.run()
+        self.net.now += 1800
+        self.assertEqual((await self.net.bot().run())[0], "paused")
+        self.assertEqual(self.net.candle_requests, 1)
+        self.net.now += 1800
+        self.net.auth_error = False
+        changed = Bot(TOKEN, self.net.client, api_key="new-test-key", clock=lambda: self.net.now)
+        self.assertEqual((await changed.run())[0], "checked")
+        self.assertEqual(self.net.candle_requests, 2)
+
+    async def test_telegram_throttle_retries_only_after_explicit_rejection(self):
+        await self.bot.receive(message())
+        self.net.limited = True
+        with patch("bot.asyncio.sleep") as pause:
+            await self.bot.run()
+            pause.assert_awaited_once_with(2)
+        self.assertEqual(self.bot.vault.state["sent"], 1)
+        self.assertEqual(self.bot.vault.state["failed"], 0)
+        self.assertEqual(len(self.net.posted), 3)
+
+    async def test_invalid_and_expired_are_never_directional(self):
+        self.net.now = SLOT + 500
+        await self.bot.run()
+        s = self.bot.vault.state
+        self.assertEqual(s["recent"][0]["result"], "Outside the fresh scan window")
+        self.assertFalse(current(s, SLOT + 2200)["valid"])
+        self.assertEqual(current(s, SLOT + 2200)["reason"], "No fresh check this interval")
+
+    async def test_only_explicit_private_subscription_and_delete(self):
+        group = message()
+        group["message"]["chat"]["type"] = "group"
+        await self.bot.receive(group)
+        self.assertFalse(self.bot.vault.state["users"])
+        await self.bot.receive(message("/signals", 2))
+        self.assertFalse(self.bot.vault.state["users"])
+        await self.bot.receive(message("/start otc", 3))
+        self.assertTrue(self.bot.vault.state["users"][CHAT]["enabled"])
+        await self.bot.receive(message("/delete", 4))
+        self.assertFalse(self.bot.vault.state["users"])
+
+    async def test_rollup_is_bounded_across_multiple_days(self):
+        for i in range(50):
+            await self.bot.run()
+            self.net.now += 1800
+        s = self.bot.vault.state
+        self.assertEqual(len(s["recent"]), 48)
+        self.assertEqual(s["checks"], 50)
+        self.assertEqual(s["evaluations"], 50)
+        self.assertEqual(s["recent"][0]["slot"], SLOT + 3600)
+        self.assertEqual(set(s["recent"][0].keys()), {"slot","checked_at","result"})
 
     async def test_corrupt_state_does_not_get_reset(self):
         await self.bot.receive(message())
