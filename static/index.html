@@ -1,97 +1,203 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b0b0a">
-<title>TraderGPT · EUR/USD OTC</title>
-<link rel="stylesheet" href="/static/style.css?v=otc-2">
-<script defer src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/static/app.js?v=otc-2"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0e0f11">
+  <title>TraderGPT · EUR/USD OTC</title>
+  <link id="theme" rel="stylesheet" href="/static/style.css?v=signal-3">
+  <script defer src="https://telegram.org/js/telegram-web-app.js?62"></script>
+  <script defer src="/static/app.js?v=signal-3"></script>
 </head>
 <body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M3 6h27l-4 5H3zM6 14h12v5h-7zM14 15h5v12h-5zM21 14h4v8h-4z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="m14 3 7 7m-6-6-6.5 5.5L5 9l-2 2 10 10 2-2-.5-3.5L20 9M8 16l-5 5"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0c0 3 1 5 2 6.5l-1 1H4l-1-1C4 15 5 13 5 10ZM10 21h4"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 4v5h5m-4.5-.5A9 9 0 1 1 3.8 16M12 7v5l3 2"/></symbol>
+    <symbol id="i-signal" viewBox="0 0 24 24"><path d="M2 12h4L10 3l4 18 4-9h4"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 4v6h-6m5.7-.5a8.3 8.3 0 1 0-.8 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-9l-6 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM8 9h8m-8 4h5"/></symbol>
+    <symbol id="i-window" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><rect x="11" y="11" width="8" height="6" rx="1"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M3 10 21 3l-6 18-4-8-8-3Zm8 3L21 3"/></symbol>
+  </defs>
+</svg>
 <div id="app">
-  <header class="top">
-    <div class="brand"><div class="logo">T</div><div><h1>Trader<span>GPT</span></h1><small id="greeting">Cloud signals</small></div></div>
-    <div class="pill" id="statusPill"><i></i><span id="status">Connecting</span></div>
+  <header id="head">
+    <div class="top" id="brandBar">
+      <div class="brand"><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg><h1>Trader<span>GPT</span></h1></div>
+      <div class="row"><span id="statusPill" class="status"><i></i><span id="status">Connecting</span></span>
+        <button id="refreshBtn" class="iconBtn" aria-label="Refresh status" title="Refresh status"><svg class="icon"><use href="#i-refresh"/></svg></button>
+      </div>
+    </div>
+    <div id="topBar" class="top" hidden>
+      <button id="topJump" aria-label="View signal details"><svg class="icon"><use href="#i-pin"/></svg>
+        <span><small>EUR/USD OTC</small><strong id="topSide">WAIT</strong></span>
+        <span class="topClock"><small id="topLabel">Connecting</small><strong id="topTime">—</strong></span>
+      </button>
+      <button id="topClose" class="iconBtn" aria-label="Unpin the Mini App bar"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
   </header>
   <main>
-    <section class="view" id="view-signals">
-      <div class="hero card" aria-live="polite">
-        <div class="hero-head"><div><small>POCKET OPTION</small><h2>EUR/USD OTC</h2></div><span class="badge">30 min</span></div>
-        <div id="outlook" class="outlook">WAIT</div>
-        <p id="reason">Checking the latest completed candle…</p>
-        <div class="hero-actions">
-          <button type="button" class="btn primary" id="refreshBtn">Refresh status</button>
-          <button type="button" class="btn ghost" id="toggleBtn" disabled>Alerts</button>
-          <a class="btn ghost" id="startLink" target="_blank" rel="noopener" hidden>Start in Telegram ↗</a>
+    <noscript>Enable JavaScript to view checks, or send /signals to the bot.</noscript>
+    <div id="banner" role="status" hidden></div>
+    <section class="view" id="view-signals" aria-label="Signals">
+      <article class="card hero" id="hero">
+        <div class="pair">
+          <div class="row"><h2>EUR/USD</h2><span class="otc">OTC</span></div>
+          <span class="period">Pocket Option <b>·</b> 30m</span>
         </div>
-        <small id="startHint" hidden>Tap Start in Telegram once to receive alerts.</small>
+        <div class="readout">
+          <div class="dial" aria-hidden="true">
+            <svg viewBox="0 0 100 100" class="meter">
+              <circle cx="50" cy="50" r="46" class="rail"/>
+              <circle cx="50" cy="50" r="46" id="progress" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+              <circle cx="50" cy="50" r="39" class="ticks" pathLength="120" stroke-dasharray="1 3"/>
+            </svg>
+            <svg viewBox="0 0 48 48" class="glyph">
+              <path class="pause" d="M18 13v22m12-22v22"/>
+              <path class="arrow" d="M12 36 36 12M14 12h22v22"/>
+            </svg>
+          </div>
+          <div class="result" aria-live="polite" aria-atomic="true">
+            <span class="eyebrow" id="context">Current signal</span>
+            <div id="outlook">—</div>
+            <p id="reason">Fetching the latest check…</p>
+          </div>
+        </div>
+        <div class="timing">
+          <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
+          <span id="timeLabel">Next check</span><span id="eta"></span>
+          <b id="countdown">—</b>
+        </div>
+      </article>
+      <div class="actions">
+        <button class="btn gold" id="pinBtn" aria-haspopup="dialog"><svg class="icon"><use href="#i-pin"/></svg>Always on Top<span id="pinMark" hidden></span></button>
+        <button class="btn secondary" id="toggleBtn" disabled><svg class="icon"><use href="#i-bell"/></svg><span id="alertText">Alerts</span></button>
+        <a class="btn secondary" id="startLink" target="_blank" rel="noopener noreferrer" hidden>Start bot ↗</a>
       </div>
-      <h3 class="section-title">Scan details · UTC</h3>
-      <div class="card">
-        <div class="kv"><span>Bar closed</span><b id="barTime">—</b></div>
-        <div class="kv"><span>Last check</span><b id="checkTime">—</b></div>
-        <div class="kv"><span>Outlook ends</span><b id="expires">—</b></div>
-        <div class="kv"><span>Next scheduled check</span><b id="next">—</b></div>
-        <div class="kv"><span>Data route</span><b id="source">—</b></div>
+      <div class="sectionHead"><h3>Last signal</h3><button class="textBtn" id="historyBtn">View history <svg class="icon"><use href="#i-right"/></svg></button></div>
+      <button class="card last" id="lastBtn" title="Open signal history">
+        <span class="tile"><svg class="icon"><use href="#i-history"/></svg></span>
+        <span class="stack"><strong id="lastSide">Loading history…</strong><small id="lastTime">Recent checks · UTC</small></span>
+        <span class="tag" id="lastFlag" hidden></span>
+      </button>
+      <div class="card delivery">
+        <div class="row">
+          <div class="stack"><strong>Telegram delivery</strong><small id="deliveryHint">Checking your connection…</small></div>
+          <button class="btn testBtn" id="quickTest" disabled>Test alert</button>
+        </div>
+        <small id="testFeedback" role="status" hidden></small>
       </div>
-      <div class="card note">
-        <b>How to read this</b>
-        <p>Render checks Pocket Option EUR/USD OTC every half hour. The rule compares the last 4 and 12 closed candles with recent momentum and the last candle’s direction. WAIT means no alert.</p>
-        <p>OTCFeed is an independent data source. This is not a live tick stream. No verified win rate or automatic trades.</p>
-      </div>
+      <details class="card disclosure">
+        <summary>Check details <span id="checkStamp">UTC</span><svg class="icon"><use href="#i-right"/></svg></summary>
+        <div class="inside">
+          <div class="kv"><span>Bar closed</span><b id="barTime">—</b></div>
+          <div class="kv"><span>Last check</span><b id="checkTime">—</b></div>
+          <div class="kv"><span>Signal ends</span><b id="expires">—</b></div>
+          <div class="kv"><span>Next scheduled check</span><b id="next">—</b></div>
+          <div class="kv"><span>Feed</span><b id="source">—</b></div>
+          <p>Checks run at :01 and :31 UTC. WAIT means no new alert. Missing or stale candles also produce WAIT.</p>
+        </div>
+      </details>
+      <p class="footnote">Experimental alerts only. No trades or verified win rate.</p>
     </section>
-    <section class="view" id="view-settings" hidden>
-      <div class="card">
-        <h2>Telegram alerts</h2>
-        <p class="muted" id="settingsHint">Open this app from the Telegram bot to change alerts.</p>
-        <label class="row switch-row"><span>EUR/USD OTC only</span><input type="checkbox" id="enabledToggle" disabled><i class="switch"></i></label>
+
+    <section class="view" id="view-history" aria-label="History" hidden>
+      <div class="pageTitle"><h2>History</h2><p id="historyNote">EUR/USD OTC · UTC</p></div>
+      <div class="segments" id="segments" role="group" aria-label="Filter history">
+        <button id="allFilter" aria-pressed="true">All checks</button>
+        <button id="signalsFilter" aria-pressed="false">Signals only</button>
       </div>
-      <button type="button" class="btn primary wide" id="saveBtn" disabled>Save preferences</button>
-      <div class="card note"><b>No laptop needed</b><p>Checks run at :01 and :31 UTC, even with the app closed. Telegram messages go out only after a directional check. Send /stop to pause them.</p></div>
+      <ol class="card feed" id="historyList" aria-label="Recent checks, newest first"></ol>
+      <p id="emptyHistory" class="card" hidden></p>
+      <button id="moreBtn" class="btn secondary" hidden>Show more</button>
+      <p class="footnote">Up to 48 checks, newest first. “Direction not recorded” means the older check saved a timestamp but not HIGHER or LOWER. Expired signals are not active.</p>
     </section>
-    <section class="view" id="view-account" hidden>
-      <div class="card profile">
-        <div class="avatar" id="avatar">T</div>
-        <div><h2 id="accName">Guest</h2><small id="accPlan">Read-only</small></div>
-      </div>
-      <div class="grid2">
-        <div class="card stat"><small>My alerts accepted</small><b id="received">—</b></div>
-        <div class="card stat"><small>Directional checks</small><b id="signals">—</b></div>
-        <div class="card stat"><small>Valid evaluations</small><b id="valid">—</b></div>
-        <div class="card stat"><small>Total checks</small><b id="checks">—</b></div>
+
+    <section class="view" id="view-alerts" aria-label="Alerts" hidden>
+      <div class="pageTitle"><h2>Telegram alerts</h2><p id="settingsHint">Open the Mini App from the bot to manage alerts.</p></div>
+      <div class="card">
+        <label class="row switchRow"><span class="stack"><strong>Signal notifications</strong><small>EUR/USD OTC only</small></span>
+          <input type="checkbox" id="enabledToggle" disabled><i class="switch"></i></label>
+        <button class="btn gold wide" id="saveBtn" disabled>Save preferences</button>
+        <p>HIGHER and LOWER send a message. WAIT stays silent. Pausing notifications also stops your chat card.</p>
       </div>
       <div class="card">
+        <h3>Delivery check</h3>
+        <div class="kv"><span>Signal alerts accepted</span><b id="received">—</b></div>
+        <div class="kv"><span>Last signal attempt</span><b id="deliveryStatus">—</b></div>
+        <div class="kv"><span>Last test</span><b id="testStatus">—</b></div>
+        <button class="btn secondary wide" id="testBtn" disabled><svg class="icon"><use href="#i-send"/></svg><span id="testLabel">Send test alert</span></button>
+        <p id="testHelp">One test per minute. Accepted means Telegram took the message, not that it was seen. Check the bot chat and your notification settings.</p>
+      </div>
+      <button class="card route" id="pinSettings"><svg class="icon"><use href="#i-pin"/></svg>Always on Top<span id="chatStatus"></span><svg class="icon"><use href="#i-right"/></svg></button>
+      <a class="btn secondary" id="openBot" target="_blank" rel="noopener noreferrer" hidden>Open bot chat ↗</a>
+    </section>
+
+    <section class="view" id="view-account" aria-label="Account and help" hidden>
+      <div class="pageTitle"><h2>Account</h2></div>
+      <div class="card">
+        <div class="profile"><div class="avatar" id="avatar">T</div>
+          <span class="stack"><strong id="accName">Guest</strong><small id="accPlan">Read-only</small></span>
+        </div>
         <div class="kv"><span>Subscribed since</span><b id="joined">—</b></div>
         <div class="kv"><span>Alerts</span><b id="accAuto">—</b></div>
       </div>
-      <p class="muted">Accepted means Telegram accepted a message for delivery. These counts are not trading outcomes.</p>
-    </section>
-    <section class="view" id="view-info" hidden>
+      <h3 class="sectionTitle">All cloud checks</h3>
+      <div class="card stats">
+        <div><b id="signals">—</b><small>Signals</small></div>
+        <div><b id="valid">—</b><small>Valid checks</small></div>
+        <div><b id="checks">—</b><small>Total checks</small></div>
+      </div>
       <div class="card">
-        <h2>Cloud checks</h2>
-        <ul class="bullets">
-          <li>Use /start in a private chat with the bot to get alerts. Use /stop to pause or /delete to remove your subscription.</li>
-          <li>The only instrument is Pocket Option EUR/USD OTC. No other pair or regular currency feed is substituted.</li>
-          <li>Missing, stale or incomplete data produces WAIT. Free hosting can introduce delays and interruptions.</li>
-          <li>Alerts cover the indicated half-hour interval, not a five-second trade. They expire at the displayed UTC time.</li>
-        </ul>
+        <h3>How it works</h3>
+        <p>Render checks Pocket Option EUR/USD OTC twice an hour, even with your devices off. It compares 4 and 12 completed 30-minute candles with momentum and candle direction. OTCFeed is an independent source, not a live tick stream.</p>
+        <p>Free hosting and missing data can delay checks. A signal ends at the next half hour, not 30 minutes from when you open it.</p>
+        <p>Bot commands: /start for alerts, /history for signals, /test to check delivery, /pin or /unpin for the chat card, /stop to pause and /delete to delete your subscription.</p>
       </div>
-      <div class="card links">
-        <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>
-        <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
+      <div class="card">
+        <h3>Risk notice</h3>
+        <p>This experimental rule has no verified win rate. Binary options can cause a total loss. The bot never connects to a broker account or places orders.</p>
+        <div class="links"><a href="/terms" target="_blank" rel="noopener">Terms ↗</a><a href="/privacy" target="_blank" rel="noopener">Privacy ↗</a></div>
       </div>
-      <div class="card note"><b>Risk notice</b><p>This experimental rule has no verified win rate. Alerts are informational only. Binary options can cause a total loss. The bot never accesses a broker account or places orders.</p></div>
     </section>
   </main>
+
   <nav class="tabs" aria-label="Sections">
-    <button data-view="signals" class="active"><span>📈</span>Signals</button>
-    <button data-view="settings"><span>⚙️</span>Settings</button>
-    <button data-view="account"><span>👤</span>Account</button>
-    <button data-view="info"><span>ℹ️</span>Info</button>
+    <button data-view="signals" aria-current="page"><svg class="icon"><use href="#i-signal"/></svg>Signals</button>
+    <button data-view="history"><svg class="icon"><use href="#i-history"/></svg>History</button>
+    <button data-view="alerts"><svg class="icon"><use href="#i-bell"/></svg>Alerts</button>
+    <button data-view="account"><svg class="icon"><use href="#i-person"/></svg>Account</button>
   </nav>
 </div>
+
+<dialog id="pinSheet" aria-labelledby="pinTitle">
+  <div class="sheetHead"><h2 id="pinTitle">Always on Top</h2><button class="iconBtn" id="closeSheet" aria-label="Close options"><svg class="icon"><use href="#i-x"/></svg></button></div>
+  <label class="row switchRow">
+    <svg class="icon"><use href="#i-pin"/></svg>
+    <span class="stack"><strong>Pin in Mini App</strong><small>Keep the signal and timer above every tab while you scroll.</small></span>
+    <input type="checkbox" id="barToggle"><i class="switch"></i>
+  </label>
+  <label class="row switchRow">
+    <svg class="icon"><use href="#i-chat"/></svg>
+    <span class="stack"><strong>Pin in Telegram chat</strong><small id="pinHint">Update one pinned bot message after each check, even on WAIT.</small></span>
+    <input type="checkbox" id="chatToggle" disabled><i class="switch"></i>
+  </label>
+  <div class="floatInfo">
+    <div class="row"><svg class="icon"><use href="#i-window"/></svg><strong>Float over other apps</strong></div>
+    <p id="floatHint">Requires a supported desktop browser. Telegram can’t force a system overlay.</p>
+    <button class="btn secondary wide" id="floatBtn" hidden>Open floating window</button>
+    <a class="btn secondary wide" id="browserLink" href="/app?pin=1" target="_blank" rel="noopener noreferrer" hidden>Open in browser ↗</a>
+  </div>
+  <p id="pinFeedback" role="status" hidden></p>
+  <button class="btn gold wide" id="doneBtn">Done</button>
+</dialog>
 <div id="toast" class="toast" role="status"></div>
 </body>
 </html>

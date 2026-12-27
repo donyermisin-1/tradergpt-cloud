@@ -15,7 +15,8 @@ from fastapi.staticfiles import StaticFiles
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from bot import Bot, account, current, set_subscription, validate_init_data
+from activity import account, current, history, next_check, profile, set_subscription
+from bot import Bot, validate_init_data
 import market
 from deployment import RELEASE, SCAN_SHA256
 from vault import StorageError
@@ -131,12 +132,7 @@ def overview(bot):
     now = int(bot.clock())
     sig = current(s, now) if bot.vault.ready else market.wait(
         market.bucket(now), "Connecting to subscription storage", 0)
-    if sig["checked_at"] and sig["slot"] == market.bucket(now):
-        next_scan = sig["expires"] + 60
-    else:
-        next_scan = market.bucket(now) + 60
-        if now - market.bucket(now) > market.MAX_LAG:
-            next_scan += market.INTERVAL
+    next_scan = next_check(sig, now)
     return {
         "symbol": market.SYMBOL, "broker": "Pocket Option", "instrument": market.INSTRUMENT,
         "provider": "OTCFeed", "period_seconds": market.INTERVAL, "algorithm": "trend-4-12",
@@ -183,21 +179,45 @@ def authenticate(bot, body):
     return chat, str(user.get("first_name") or "Trader")[:60]
 
 
+def user_view(bot, chat, name):
+    user = bot.vault.state["users"].get(chat, account()) if chat else account()
+    return profile(user, name, int(bot.clock()))
+
+
 @app.post("/api/me")
 async def me(request: Request, body: Auth):
     bot = request.app.state.bot
-    if body.initData:
-        chat, name = authenticate(bot, body)
-        state = await bot.vault.read()
-        u = state["users"].get(chat, account())
-    else:
-        chat, name, u = None, "Guest", account()
-    return {"user": {"chat": chat, "name": name, **u}, "read_only": not chat, **overview(bot)}
+    chat, name = authenticate(bot, body) if body.initData else (None, "Guest")
+    if bot.vault.configured:
+        await bot.vault.read()
+    rows, last = history(bot.vault.state)
+    return {"user": user_view(bot, chat, name), "read_only": not chat,
+            "history": rows, "last_signal": last, **overview(bot)}
 
 
 @app.post("/api/settings")
 async def settings(request: Request, body: Settings):
     bot = request.app.state.bot
     chat, name = authenticate(bot, body)
-    user = await bot.vault.change(lambda s: set_subscription(s, chat, body.enabled, bot.clock()))
-    return {"user": {"chat": chat, "name": name, **user}}
+    mid = await bot.vault.change(lambda s: set_subscription(s, chat, body.enabled, bot.clock()))
+    removed = await bot.remove_pin(chat, mid)
+    notice = "Telegram alerts enabled." if body.enabled else "Telegram alerts paused."
+    if not removed:
+        notice = "Alerts paused. If the card is still pinned, unpin it manually in Telegram."
+    return {"user": user_view(bot, chat, name), "ok": True, "notice": notice}
+
+
+@app.post("/api/test")
+async def test_alert(request: Request, body: Auth):
+    bot = request.app.state.bot
+    chat, name = authenticate(bot, body)
+    ok, notice = await bot.test_alert(chat)
+    return {"user": user_view(bot, chat, name), "ok": ok, "notice": notice}
+
+
+@app.post("/api/pin")
+async def pin(request: Request, body: Settings):
+    bot = request.app.state.bot
+    chat, name = authenticate(bot, body)
+    ok, notice = await bot.set_pin(chat, body.enabled)
+    return {"user": user_view(bot, chat, name), "ok": ok, "notice": notice}

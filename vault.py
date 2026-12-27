@@ -16,7 +16,7 @@ from deployment import CLOCK_URL
 
 
 def empty():
-    return {"users": {}, "updates": [], "latest": None, "claim": 0,
+    return {"users": {}, "updates": [], "latest": None, "last_signal": None, "claim": 0,
             "checks": 0, "evaluations": 0, "sent": 0, "signals": 0, "failed": 0,
             "paused_until": 0, "last_clock": None, "auth_block": None, "recent": []}
 

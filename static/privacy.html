@@ -10,22 +10,22 @@
 <h2>1. Data we collect</h2>
 <ul>
 <li><b>Telegram account data:</b> your numeric chat ID identifies the alert subscription. The Mini App can display your Telegram first name without saving it.</li>
-<li><b>Settings:</b> whether you enabled alerts and your subscription date.</li>
-<li><b>Service status:</b> the latest EUR/USD OTC evaluation, timestamps the outcome categories of up to 48 checks, and recent Telegram update IDs for duplicate suppression. No user charts are requested.</li>
-<li><b>Usage counters:</b> number of signals sent/received.</li>
+<li><b>Settings:</b> whether you enabled alerts, when you first subscribed, and the message ID for your optional updating chat card. A local preference remembers the top bar on this device.</li>
+<li><b>Service status:</b> the latest EUR/USD OTC evaluation, the time, direction (if saved) and explanation for up to 48 recent checks, the last signal, and recent Telegram update IDs for duplicate suppression. No user charts are requested.</li>
+<li><b>Usage counters:</b> counts of alerts, the time and status of your most recent signal delivery and test, and the time and status of chat pin requests. These do not track whether you read a message.</li>
 </ul>
 <h2>2. What we do NOT collect</h2>
 <p>We do not receive or store your Pocket Option login, password, payment details, brokerage balance, or trade history. The cloud bot has no trading connection to your broker.</p>
 <h2>3. How data is used</h2>
 <p>Data is used solely to operate the Service: authenticate your Telegram account, apply your settings, compute signals, and send notifications. We do not sell your data or use it for advertising.</p>
 <h2>4. Storage and retention</h2>
-<p>Render processes alerts. Account settings, counters and the latest evaluation are encrypted on Render before storage in Cloudflare D1. Records are kept until deletion or reset. Recent update IDs roll off after 128 updates. Cloud provider backups and operational logs can persist independently. Candle data is used in memory, not archived.</p>
+<p>Render processes alerts. Account settings, delivery status, counters and check history are encrypted on Render before storage in Cloudflare D1. Records are kept until deletion or reset. Recent update IDs roll off after 128 updates. Cloud provider backups and operational logs can persist independently. Candle data is used in memory, not archived.</p>
 <h2>5. Third parties</h2>
-<p>The Service uses Telegram (for messaging and Mini App authentication) Render (hosting), Cloudflare (scheduling and encrypted storage), and OTCFeed (market data, without your Telegram ID). Their privacy policies apply to their platforms.</p>
+<p>The Service uses Telegram (for messaging and Mini App authentication), Render (hosting), Cloudflare (scheduling and encrypted storage), and OTCFeed (market data, without your Telegram ID). Their privacy policies apply to their platforms.</p>
 <h2>6. Security</h2>
 <p>Telegram Mini App requests are verified using Telegram’s initData HMAC signature. No method of transmission or storage is 100% secure; use the Service at your own risk.</p>
 <h2>7. Your choices</h2>
-<p>You can pause signals with /stop or the Settings tab, and delete your subscription with /delete. Deleting the bot chat does not automatically delete stored settings.</p>
+<p>Use /unpin to stop the chat card, /stop or the Alerts tab to pause alerts and card updates, and /delete to delete your account settings and delivery records. These commands do not remove Telegram messages or device preferences. Turn off the top bar in Always on Top. Deleting the bot chat does not automatically delete stored settings.</p>
 <h2>8. Children</h2>
 <p>The Service is not intended for anyone under 18 and we do not knowingly collect data from children.</p>
 <h2>9. Changes</h2>

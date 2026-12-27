@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 import httpx
 
 import app
-from bot import Bot, current, validate_init_data
+from activity import card_text, current, history, profile
+from bot import Bot, validate_init_data
 from deployment import CLOCK_URL, PUBLIC_URL
 import market
 from vault import StorageError
@@ -64,6 +65,7 @@ class Services:
         self.auth_error = False
         self.limited = False
         self.store_down = False
+        self.errors = {}
         self.client = httpx.AsyncClient(transport=httpx.MockTransport(self.reply))
 
     def bot(self):
@@ -97,7 +99,11 @@ class Services:
             return ok(bars(self.direction, market.bucket(self.now)))
         if req.url.host == "api.telegram.org":
             body = json.loads(req.content)
-            self.posted.append((req.url.path.split("/")[-1], body))
+            method = req.url.path.split("/")[-1]
+            self.posted.append((method, body))
+            if method in self.errors:
+                code, reason = self.errors[method]
+                return httpx.Response(code, json={"ok": False, "description": reason})
             if req.url.path.endswith("sendMessage"):
                 if self.reject:
                     return httpx.Response(403, json={"ok": False})
@@ -271,7 +277,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s["checks"], 50)
         self.assertEqual(s["evaluations"], 50)
         self.assertEqual(s["recent"][0]["slot"], SLOT + 3600)
-        self.assertEqual(set(s["recent"][0].keys()), {"slot","checked_at","result"})
+        self.assertEqual(set(s["recent"][0].keys()), {"slot", "checked_at", "result", "side", "reason"})
 
     async def test_corrupt_state_does_not_get_reset(self):
         await self.bot.receive(message())
@@ -288,6 +294,180 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(StorageError):
             await self.bot.run()
         self.assertEqual(self.net.candle_requests, 0)
+
+    async def test_history_newest_first_and_expired_is_not_live(self):
+        await self.bot.receive(message())
+        for direction in (1, -1, 0):
+            self.net.direction = direction
+            await self.bot.run()
+            self.net.now += 1800
+        cold = self.net.bot()
+        s = await cold.vault.read()
+        rows, last = history(s)
+        self.assertEqual([r["side"] for r in rows], [0, -1, 1])
+        self.assertEqual(last, rows[1])
+        self.assertEqual(last["expires"], SLOT + 3600)
+        self.assertEqual(current(s, self.net.now)["side"], 0)
+        self.assertIn("Expired", card_text(s, self.net.now))
+        self.assertEqual(s["users"][CHAT]["delivery"]["status"], "accepted")
+        self.assertEqual(s["users"][CHAT]["delivery"]["slot"], SLOT + 1800)
+        await cold.receive(message("/history", 2))
+        text = self.net.posted[-1][1]["text"]
+        self.assertIn("2 signals in 3", text)
+        self.assertIn("HIGHER", text)
+        self.assertIn("LOWER", text)
+        self.assertNotIn("close:", text)
+
+    async def test_legacy_history_preserves_unknown_and_recovers_only_exact_match(self):
+        await self.bot.run()
+        def legacy(s):
+            s.pop("last_signal")
+            s["recent"] = [{"slot": t, "checked_at": t + 70, "result": "directional"}
+                           for t in (SLOT - 1800, SLOT)]
+        await self.bot.vault.change(legacy)
+        rows, _ = history(self.bot.vault.state)
+        self.assertIsNone(rows[1]["side"])
+        self.assertTrue(rows[1]["directional"])
+        self.assertEqual(rows[0]["side"], 1)
+        self.net.now += 1800
+        self.net.direction = 0
+        await self.bot.run()
+        rows, last = history(self.bot.vault.state)
+        self.assertEqual(last["side"], 1)
+        self.assertIsNone(rows[-1]["side"])
+        self.assertEqual(last["checked_at"], NOW)
+
+    async def test_last_direction_survives_rolling_wait_window(self):
+        await self.bot.run()
+        self.net.direction = 0
+        for i in range(48):
+            self.net.now += 1800
+            await self.bot.run()
+        rows, last = history(self.bot.vault.state)
+        self.assertFalse(any(r["directional"] for r in rows))
+        self.assertEqual(last["slot"], SLOT)
+
+    async def test_test_alert_atomic_across_instances_not_counted_or_subscribed(self):
+        other = self.net.bot()
+        await other.vault.read()
+        results = await asyncio.gather(self.bot.test_alert(CHAT), other.test_alert(CHAT))
+        self.assertEqual(sum(ok for ok, _ in results), 1)
+        self.assertEqual(len(self.net.posted), 1)
+        self.assertIn("not a trading signal", self.net.posted[0][1]["text"])
+        state = await self.bot.vault.read(force=True)
+        self.assertFalse(state["users"][CHAT]["enabled"])
+        self.assertEqual(state["users"][CHAT]["test"]["status"], "accepted")
+        self.assertEqual((state["sent"], state["failed"], state["signals"]), (0, 0, 0))
+        self.net.now += 60
+        await self.bot.receive(message("/test", 2))
+        await self.bot.receive(message("/test", 2))
+        self.assertEqual(len(self.net.posted), 2)
+
+    async def test_test_rejected_or_unconfirmed(self):
+        await self.bot.receive(message())
+        self.net.errors["sendMessage"] = (500, "failure")
+        self.assertFalse((await self.bot.test_alert(CHAT))[0])
+        u = self.bot.vault.state["users"][CHAT]
+        self.assertEqual(u["test"]["status"], "unconfirmed")
+        self.assertTrue(u["enabled"])
+        self.net.errors.clear()
+        self.net.now += 61
+        self.net.reject = True
+        self.assertFalse((await self.bot.test_alert(CHAT))[0])
+        u = self.bot.vault.state["users"][CHAT]
+        self.assertEqual(u["test"]["status"], "blocked")
+        self.assertFalse(u["enabled"])
+
+    async def test_chat_card_silent_refresh_wait_direction_and_end(self):
+        await self.bot.receive(message("/pin"))
+        await self.bot.receive(message("/pin", 2))
+        self.assertEqual(sum(m == "pinChatMessage" for m, _ in self.net.posted), 1)
+        self.assertEqual(self.net.posted[1], ("pinChatMessage",
+                         {"chat_id": CHAT, "message_id": 11, "disable_notification": True}))
+        self.net.posted.clear()
+        self.net.direction = 0
+        await self.bot.run()
+        self.net.now += 1800
+        self.net.direction = -1
+        await self.net.bot().run()
+        self.assertEqual([m for m, _ in self.net.posted], ["editMessageText", "editMessageText"])
+        self.assertIn("WAIT", self.net.posted[0][1]["text"])
+        self.assertIn("LOWER", self.net.posted[1][1]["text"])
+        self.assertIn("Ends", self.net.posted[1][1]["text"])
+        self.assertEqual(self.net.posted[1][1]["message_id"], 11)
+        await self.bot.receive(message("/unpin", 3))
+        self.assertEqual(self.net.posted[-2], ("unpinChatMessage", {"chat_id": CHAT, "message_id": 11}))
+        self.net.posted.clear()
+        self.net.now += 1800
+        await self.bot.run()
+        self.assertEqual(self.net.posted, [])
+
+    async def test_stop_delete_unpin_only_owned_card(self):
+        await self.bot.receive(message("/start"))
+        await self.bot.receive(message("/stop", 2))
+        self.assertNotIn("unpinChatMessage", [m for m, _ in self.net.posted])
+        await self.bot.set_pin(CHAT, True)
+        await self.bot.receive(message("/stop", 3))
+        self.net.now += 20
+        await self.bot.set_pin(CHAT, True)
+        await self.bot.receive(message("/delete", 4))
+        unpins = [body for m, body in self.net.posted if m == "unpinChatMessage"]
+        self.assertEqual(unpins, [{"chat_id": CHAT, "message_id": 11}] * 2)
+        self.assertNotIn(CHAT, self.bot.vault.state["users"])
+
+    async def test_pin_failure_and_deleted_card(self):
+        self.net.errors["pinChatMessage"] = (400, "pin rejected")
+        self.assertFalse((await self.bot.set_pin(CHAT, True))[0])
+        self.assertNotIn("pin_id", self.bot.vault.state["users"][CHAT])
+        self.net.errors.clear()
+        self.net.now += 20
+        self.assertTrue((await self.bot.set_pin(CHAT, True))[0])
+        self.net.errors["editMessageText"] = (400, "Bad Request: message is not modified")
+        await self.bot.refresh_pins()
+        self.assertEqual(self.bot.vault.state["users"][CHAT]["pin_status"], "active")
+        self.net.errors["editMessageText"] = (400, "message to edit not found")
+        await self.bot.refresh_pins()
+        self.assertNotIn("pin_id", self.bot.vault.state["users"][CHAT])
+        self.assertEqual(self.bot.vault.state["users"][CHAT]["pin_status"], "missing")
+
+    async def test_throttled_edit_does_not_update_after_user_unpins(self):
+        await self.bot.set_pin(CHAT, True)
+        other = self.net.bot()
+        original = self.bot.telegram
+        attempts = 0
+
+        async def limited(method, **params):
+            nonlocal attempts
+            if method == "editMessageText":
+                attempts += 1
+                await other.set_pin(CHAT, False)
+                return {"ok": False, "code": 429, "retry_after": 1}
+            return await original(method, **params)
+
+        with patch.object(self.bot, "telegram", limited), patch("bot.asyncio.sleep"):
+            await self.bot.refresh_pins()
+        self.assertEqual(attempts, 1)
+        self.assertNotIn("pin_id", self.bot.vault.state["users"][CHAT])
+
+    async def test_concurrent_delete_cannot_resurrect_pin(self):
+        other = self.net.bot()
+        original = self.bot.telegram
+        async def race(method, **options):
+            if method == "pinChatMessage":
+                await other.receive(message("/delete", 55))
+            return await original(method, **options)
+        with patch.object(self.bot, "telegram", race):
+            self.assertFalse((await self.bot.set_pin(CHAT, True))[0])
+        self.assertNotIn(CHAT, self.bot.vault.state["users"])
+        self.assertEqual(self.net.posted[-1], ("unpinChatMessage", {"chat_id": CHAT, "message_id": 11}))
+
+    async def test_pending_states_expire(self):
+        pending = {"enabled": False, "joined": None, "received": 0, "pin_pending": NOW, "pin_id": 11,
+                   "test": {"status": "pending", "at": NOW}}
+        u = profile(pending, "Test", NOW + 61)
+        self.assertFalse(u["pinned"])
+        self.assertEqual(u["pin_status"], "unconfirmed")
+        self.assertEqual(u["test"]["status"], "unconfirmed")
 
     async def test_webhook_setup(self):
         await self.bot.setup()
@@ -334,6 +514,42 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/settings", json={**body, "symbols": []}).status_code, 422)
         self.assertFalse(self.client.post("/api/settings", json=body).json()["user"]["enabled"])
         self.assertFalse(self.client.post("/api/me", json={"initData": auth()}).json()["user"]["enabled"])
+
+    def test_private_controls_never_accept_guest_expired_or_foreign_chat(self):
+        for path, params in (("/api/test", {}), ("/api/pin", {"enabled": True})):
+            for init in ("", auth(NOW - 3601), "invalid"):
+                self.assertEqual(self.client.post(path, json=dict(params, initData=init)).status_code, 401)
+            bad = dict(params, initData=auth(), chat_id="someone_else")
+            self.assertEqual(self.client.post(path, json=bad).status_code, 422)
+            self.bot.allowed = {"1"}
+            self.assertEqual(self.client.post(path, json=dict(params, initData=auth())).status_code, 403)
+            self.bot.allowed = set()
+        self.assertEqual(self.client.post("/api/pin", json={"initData": auth(), "enabled": "1"}).status_code, 422)
+        self.assertFalse(self.bot.vault.state["users"])
+        self.assertFalse(self.net.posted)
+
+    def test_miniapp_pin_test_history_and_guest_privacy(self):
+        body = {"initData": auth()}
+        user = self.client.post("/api/pin", json=dict(body, enabled=True)).json()["user"]
+        self.assertTrue(user["pinned"])
+        self.assertNotIn("pin_id", user)
+        self.assertNotIn("chat", user)
+        self.assertTrue(self.client.post("/api/test", json=body).json()["ok"])
+        self.assertFalse(self.client.post("/api/test", json=body).json()["ok"])
+        asyncio.run(self.bot.run())
+        own = self.client.post("/api/me", json=body).json()
+        self.assertEqual(own["user"]["test"]["status"], "accepted")
+        guest = self.client.post("/api/me", json={}).json()
+        self.assertEqual(guest["last_signal"]["side"], 1)
+        self.assertEqual(len(guest["history"]), 1)
+        self.assertNotIn(CHAT, json.dumps(guest))
+        self.assertNotIn("pin_id", json.dumps(guest))
+        self.assertIsNone(guest["user"]["test"])
+        self.assertFalse(guest["user"]["pinned"])
+        self.assertNotIn("history", self.client.get("/health").json())
+        user = self.client.post("/api/settings", json=dict(body, enabled=False)).json()["user"]
+        self.assertFalse(user["pinned"])
+        self.assertEqual(self.net.posted[-1][0], "unpinChatMessage")
 
     def test_pages(self):
         for path in ("/", "/app", "/static/app.js", "/static/style.css", "/terms", "/privacy"):
