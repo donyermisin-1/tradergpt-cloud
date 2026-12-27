@@ -6,7 +6,9 @@ preview_urls = false
 [observability]
 enabled = false
 [triggers]
-crons = ["1,31 * * * *"]
+# A minute heartbeat keeps the independent service monitored. The Render-side
+# slot claim still performs at most one OTC feed scan per 30-minute candle.
+crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "tradergpt-otc-state"

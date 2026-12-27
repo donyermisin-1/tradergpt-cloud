@@ -107,7 +107,7 @@ function snapshot() {
     !connected ? 'Can’t verify the current signal. Retrying…' :
     expired ? 'The last check expired. Waiting for a new one.' : s.reason;
   const target = !connected ? null : side ? s.expires : state.next_scan;
-  const label = side ? 'Signal ends' : 'Next check';
+  const label = side ? 'Signal ends' : 'Next candle window';
   const clock = !target ? '—' : target <= now ? 'Due now' : countdown(target - now);
   return { now, connected, valid, side, status, reason, target, label, clock, pending };
 }

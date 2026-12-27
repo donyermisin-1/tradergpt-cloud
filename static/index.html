@@ -72,7 +72,7 @@
         </div>
         <div class="timing">
           <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
-          <span id="timeLabel">Next check</span><span id="eta"></span>
+          <span id="timeLabel">Next candle window</span><span id="eta"></span>
           <b id="countdown">—</b>
         </div>
       </article>
@@ -100,9 +100,9 @@
           <div class="kv"><span>Bar closed</span><b id="barTime">—</b></div>
           <div class="kv"><span>Last check</span><b id="checkTime">—</b></div>
           <div class="kv"><span>Signal ends</span><b id="expires">—</b></div>
-          <div class="kv"><span>Next scheduled check</span><b id="next">—</b></div>
+          <div class="kv"><span>Next candle window</span><b id="next">—</b></div>
           <div class="kv"><span>Feed</span><b id="source">—</b></div>
-          <p>Checks run at :01 and :31 UTC. WAIT means no new alert. Missing or stale candles also produce WAIT.</p>
+        <p>The cloud monitor runs every minute. A new OTC candle is scored once per 30-minute window; WAIT means no new alert. Missing or stale candles also produce WAIT.</p>
         </div>
       </details>
       <p class="footnote">Experimental alerts only. No trades or verified win rate.</p>
