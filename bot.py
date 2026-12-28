@@ -46,7 +46,8 @@ HELP = ("EUR/USD OTC only · Pocket Option · 5 seconds\n"
         "Each HIGHER or LOWER call lasts five seconds from its issue time. "
         "Mixed or missing prices give no call. No broker login, extra software or order placement.\n\n"
         "Always on Top uses picture-in-picture if your Telegram client supports it. "
-        "Otherwise use the pinned bar, /pin or temporary Telegram banners. "
+        "If not, use /watch for temporary Telegram banners when switching apps. "
+        "The in-app bar and /pin stay inside Telegram. "
         "Notifications can arrive late; check the end time. Experimental, not a verified prediction.\n\n"
         + "\n".join(f"/{cmd} — {desc}" for cmd, desc in COMMANDS.items()))
 
@@ -557,7 +558,7 @@ class Bot:
             text = ("TraderGPT · EUR/USD OTC · 5s\n\n"
                     "Open the scanner for live HIGHER or LOWER calls. It starts automatically "
                     "and keeps checking as new prices arrive.\n\n"
-                    "Use Always on Top inside the Mini App or /pin for a live chat card. "
+                    "Try Always on Top if Telegram supports picture-in-picture, or /pin for a live chat card. "
                     "/watch enables temporary Telegram banners when you switch apps.\n"
                     "Signals only. No trades or verified win rate.")
         if not removed:

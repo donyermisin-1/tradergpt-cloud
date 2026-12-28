@@ -1,27 +1,33 @@
 'use strict';
 
-// Everything stays inside Telegram's webview. No external browser, screen
-// capture, microphone, broker page or Telegram account details are involved.
+// The only surfaces are Telegram's webview and its native PiP APIs.
+// No external viewer, popup link, screen capture, account data, or broker page.
 function createFloat({change, tick}) {
-  let win, card, video, canvas, stream, frame = '', error = '', viewingLast = false;
-  let noDoc = false, noVideo = false, starting = false, latest, timer;
-  const colors = {up:'#65dfb1', down:'#ff8c88', wait:'#f7ce77', muted:'#c3c5cb'};
-  const docOK = () => !noDoc && window.isSecureContext &&
+  let win, card, video, canvas, stream, latest, preparation, discardTimer;
+  let frame = '', error = '', viewingLast = false, starting = false;
+  let preferVideo = false, retry = false, attempt = 0;
+  const colors = {up:'#62ebac', down:'#ff746a', wait:'#f2c57f', muted:'#c3bdb4'};
+  const docOK = () => window.isSecureContext && (!window.top || window.top === window) &&
     typeof window.documentPictureInPicture?.requestWindow === 'function';
-  const videoOK = () => !noVideo && document.pictureInPictureEnabled &&
-    typeof window.HTMLVideoElement?.prototype.requestPictureInPicture === 'function' &&
+  const standard = () => document.pictureInPictureEnabled &&
+    typeof window.HTMLVideoElement?.prototype.requestPictureInPicture === 'function';
+  const webkit = () => typeof window.HTMLVideoElement?.prototype.webkitSetPresentationMode === 'function';
+  const videoOK = () => (standard() || webkit()) &&
     typeof window.HTMLCanvasElement?.prototype.captureStream === 'function';
-  const active = () => !!((win && !win.closed) || (video && document.pictureInPictureElement === video));
+  const inVideo = () => !!video && (document.pictureInPictureElement === video ||
+    video.webkitPresentationMode === 'picture-in-picture');
+  const inDocument = () => !!(win && card && !win.closed);
+  const active = () => !starting && (inDocument() || inVideo());
+  const busy = () => starting;
+  const unavailable = 'Telegram on this device doesn’t allow a floating window. Use banners over other apps, or pin the signal inside Telegram.';
 
   function options() {
-    const hasDoc = docOK(), supported = hasDoc || !!videoOK();
+    const supported = !!(docOK() || videoOK());
     const help = active() ? win ?
-      'Tap Last call in the floating window to see it again. Keep the Mini App open.' :
-      'Your floating signal is on. Use the system return button to reopen Telegram.' :
-      error || (hasDoc ? 'Open a small live signal above other apps. Tap Last call to see it again.' :
-        supported ? 'Use the device’s picture-in-picture view. It shows only the signal and its UTC time.' :
-        'This Telegram client can’t float a window over other apps. Use Telegram notification banners or pin the signal inside Telegram.');
-    return {supported, help, active: active(), starting};
+      'The floating window is open. Tap Last call there to see it again.' :
+      'The floating window is open. Keep this Mini App open for live updates.' :
+      error || (supported ? 'Show the live signal above other apps. Keep this Mini App open while you use it.' : unavailable);
+    return {supported, help, active:active(), starting, retry};
   }
 
   function node(doc, name, text, cls) {
@@ -31,54 +37,91 @@ function createFloat({change, tick}) {
     return el;
   }
 
-  function render(data) {
-    if (data.id && latest?.id !== data.id) viewingLast = false;
-    latest = data;
-    if (!active()) return;
-    const info = viewingLast && data.last ? data.last : data;
-    if (win && card) {
-      win.document.body.dataset.tone = info.tone;
-      card.title.textContent = viewingLast ? (data.last?.active ? 'Current call' : 'Past call · not live') :
-        'EUR/USD OTC · 5s';
-      card.side.textContent = info.side;
-      card.time.textContent = info.time;
-      card.recall.hidden = !data.last;
-      card.recall.textContent = viewingLast ? 'Back to live' : 'Last call';
-    }
+  function paint(info) {
     if (!canvas || !video) return;
-    const key = [info.side, info.time, info.tone].join('/');
+    const previous = info.last && !info.last.active ?
+      'Past: ' + info.last.side + '  ·  ' + info.last.time.slice(0,8) + ' UTC' : '';
+    const key = [info.side, info.time, info.tone, previous].join('/');
     if (frame === key) return;
     frame = key;
     const pen = canvas.getContext('2d');
-    pen.fillStyle = '#151619';
+    pen.fillStyle = '#090705';
     pen.fillRect(0, 0, 720, 360);
+    pen.fillStyle = '#e9ae55';
+    pen.fillRect(0, 0, 720, 4);
+    pen.fillStyle = '#ffe6bc';
+    pen.font = '600 32px Inter, "Segoe UI", sans-serif';
+    pen.fillText('EUR/USD OTC  ·  5s', 36, 62);
     pen.fillStyle = colors[info.tone];
-    pen.fillRect(0, 0, 11, 360);
-    pen.fillStyle = '#dedfe4';
-    pen.font = '600 32px "Segoe UI", sans-serif';
-    pen.fillText('EUR/USD OTC  ·  5s', 40, 73);
-    pen.fillStyle = colors[info.tone];
-    pen.font = 'bold 104px "Segoe UI", sans-serif';
-    pen.fillText(info.side, 36, 210, 655);
-    pen.fillStyle = '#efede8';
-    pen.font = '500 32px "Segoe UI", sans-serif';
-    pen.fillText(info.time, 40, 304, 650);
+    pen.font = '800 100px Inter, "Segoe UI", sans-serif';
+    pen.fillText(info.side, 30, previous ? 178 : 202, 657);
+    pen.fillStyle = '#fff3dc';
+    pen.font = '550 34px Inter, "Segoe UI", sans-serif';
+    pen.fillText(info.time, 36, previous ? 246 : 294, 650);
+    if (previous) {
+      pen.fillStyle = '#b7aea1';
+      pen.font = '500 29px Inter, "Segoe UI", sans-serif';
+      pen.fillText(previous, 36, 318, 650);
+    }
+    stream?.getVideoTracks?.()[0]?.requestFrame?.();
+  }
+
+  function render(data) {
+    if (data.id && latest?.id !== data.id) viewingLast = false;
+    latest = data;
+    if (inDocument()) {
+      const info = viewingLast && data.last ? data.last : data;
+      win.document.body.dataset.tone = info.tone;
+      const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
+      put(card.title, info === data ? 'EUR/USD OTC · 5s' :
+        (info.active ? 'Current call' : 'Past call · not live'));
+      put(card.side, info.side);
+      put(card.time, info.time);
+      card.recall.hidden = !data.last;
+      put(card.recall, viewingLast ? 'Back to live' : 'Last call');
+    }
+    if (inVideo()) paint(data);
   }
 
   function cleanupVideo() {
-    if (stream) stream.getTracks().forEach(track => track.stop());
-    if (video) {
-      video.pause();
-      video.srcObject = null;
-      video.remove();
-    }
-    stream = video = canvas = null;
+    clearTimeout(discardTimer);
+    const old = video, tracks = stream?.getTracks() || [];
+    stream = video = canvas = preparation = null;
     frame = '';
+    tracks.forEach(track => track.stop());
+    if (old) {
+      old.pause();
+      old.srcObject = null;
+      old.remove();
+    }
   }
 
-  async function openDoc() {
-    const popup = await window.documentPictureInPicture.requestWindow({width: 315, height: 166});
+  function bounded(work, ms = 3200) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('PiP timed out')), ms);
+    });
+    return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+  }
+
+  async function confirm(id, isOpen) {
+    if (id !== attempt || !starting) throw Error('Cancelled');
+    // Some webviews resolve the native request, then immediately discard
+    // the surface. Draw while opening, but do not light the badge until
+    // the window/element has survived the handoff.
+    if (latest) render(latest);
+    await new Promise(resolve => setTimeout(resolve, 360));
+    if (id !== attempt || !starting || !isOpen()) throw Error('PiP did not stay open');
+  }
+
+  async function openDoc(id) {
+    const popup = await window.documentPictureInPicture.requestWindow({width: 318, height: 158});
+    if (!popup || popup.closed || id !== attempt || !starting || !popup.document?.body) {
+      popup?.close();
+      throw Error('Window unavailable');
+    }
     win = popup;
+    const timer = popup.setInterval(tick, 140);
     popup.addEventListener('pagehide', () => {
       popup.clearInterval(timer);
       if (win === popup) {
@@ -103,57 +146,141 @@ function createFloat({change, tick}) {
       tick();
       if (latest) render(latest);
     };
-    timer = popup.setInterval(tick, 140);
   }
 
-  async function openVideo() {
-    canvas = document.createElement('canvas');
-    canvas.width = 720;
-    canvas.height = 360;
-    const player = document.createElement('video');
-    video = player;
-    player.muted = player.playsInline = true;
-    player.setAttribute('aria-hidden','true');
-    player.className = 'floatSource';
-    document.body.append(player);
-    // Only the canvas above is captured, never the user's screen.
-    stream = canvas.captureStream(8);
-    player.srcObject = stream;
-    canvas.getContext('2d').fillRect(0, 0, 720, 360);
-    await player.play();
-    await player.requestPictureInPicture();
-    player.addEventListener('leavepictureinpicture', () => {
-      if (video === player) { cleanupVideo(); change(); }
-    }, {once:true});
+  function prepare() {
+    if (active() || video || !videoOK()) return;
+    try {
+      const player = document.createElement('video');
+      video = player;
+      player.muted = player.playsInline = player.autoplay = true;
+      player.setAttribute('aria-hidden','true');
+      player.className = 'floatSource';
+      document.body.append(player);
+      canvas = document.createElement('canvas');
+      canvas.width = 720;
+      canvas.height = 360;
+      // Capture only the generated signal card. Preload a real frame on
+      // pointer-down so the click's user activation is not spent on playback.
+      stream = canvas.captureStream(8);
+      player.srcObject = stream;
+      paint({side:'Connecting', tone:'wait', time:'Waiting for fresh data'});
+      preparation = player.play().then(() => true, () => false);
+      discardTimer = setTimeout(() => {
+        if (player === video && !starting && !inVideo()) cleanupVideo();
+      }, 6000);
+    } catch { cleanupVideo(); }
+  }
+
+  async function openVideo(id) {
+    prepare();
+    const player = video;
+    if (!player) throw Error('Video unavailable');
+    clearTimeout(discardTimer);
+    if (!(player.readyState >= 1) && !(await preparation)) throw Error('Playback unavailable');
+    if (player !== video || id !== attempt) throw Error('Cancelled');
+    const leave = () => {
+      if (player !== video) return;
+      cleanupVideo();
+      change();
+    };
+    if (standard()) {
+      player.addEventListener('leavepictureinpicture', leave, {once:true});
+      await player.requestPictureInPicture();
+    } else {
+      if (player.webkitSupportsPresentationMode?.('picture-in-picture') === false)
+        throw Error('Unsupported video');
+      await new Promise((resolve, reject) => {
+        let entered = false;
+        const modeChanged = () => {
+          if (player.webkitPresentationMode === 'picture-in-picture') {
+            entered = true;
+            resolve();
+          } else if (entered) leave();
+          else reject(Error('PiP declined'));
+        };
+        player.addEventListener('webkitpresentationmodechanged', modeChanged);
+        player.webkitSetPresentationMode('picture-in-picture');
+        if (player.webkitPresentationMode === 'picture-in-picture') modeChanged();
+      });
+    }
+    if (player !== video || id !== attempt || !inVideo()) throw Error('PiP not confirmed');
+    player.addEventListener('pause', () => {
+      // Avoid freezing an old direction under native media controls.
+      if (player === video && inVideo()) close();
+    });
+    frame = '';
+  }
+
+  function closeDoc() {
+    const previous = win;
+    win = card = null;
+    if (previous && !previous.closed) previous.close();
+  }
+
+  async function close() {
+    ++attempt;
+    starting = false;
+    closeDoc();
+    const old = video;
+    if (inVideo()) {
+      try {
+        if (document.pictureInPictureElement === old) await bounded(document.exitPictureInPicture(), 900);
+        else old.webkitSetPresentationMode('inline');
+      } catch {}
+    }
+    if (video === old) cleanupVideo();
+    change();
   }
 
   async function toggle() {
     if (starting) return;
-    if (win) { win.close(); return; }
-    if (active()) {
-      try { await document.exitPictureInPicture(); } catch {}
-      return;
-    }
+    if (active()) return close();
     starting = true;
-    viewingLast = false;
+    change();
+    viewingLast = retry = false;
     error = '';
-    const useDoc = docOK();
+    let id = ++attempt;
     try {
-      if (useDoc) await openDoc();
-      else if (videoOK()) await openVideo();
-      else throw Error('Unavailable');
+      if (docOK() && !preferVideo) {
+        try {
+          await bounded(openDoc(id));
+          if (id !== attempt) return;
+          await confirm(id, () => inDocument() &&
+            win.document.visibilityState !== 'hidden' &&
+            (!('window' in window.documentPictureInPicture) ||
+              window.documentPictureInPicture.window === win));
+          cleanupVideo();
+          return;
+        } catch {
+          if (id !== attempt) return;
+          id = ++attempt; // reject late resolutions of a blocked native window
+          closeDoc();
+          preferVideo = !!videoOK();
+          if (preferVideo && window.navigator?.userActivation?.isActive === false) {
+            retry = true;
+            error = 'Telegram needs another tap to try video picture-in-picture.';
+            return;
+          }
+        }
+      }
+      if (!videoOK()) throw Error('Unavailable');
+      await bounded(openVideo(id));
+      await confirm(id, inVideo);
     } catch {
-      if (win) win.close();
+      if (id !== attempt) return;
+      closeDoc();
       cleanupVideo();
-      if (useDoc) noDoc = true;
-      else noVideo = true;
-      error = videoOK() ? 'This client blocked the window. Tap again to try video picture-in-picture.' :
-        'Telegram blocked the overlay here. Use notification banners or pin the signal inside Telegram.';
+      retry = true;
+      preferVideo = false;
+      error = 'Telegram couldn’t keep a floating window open. Try again or use Telegram banners when switching apps.';
     } finally {
-      starting = false;
-      change();
+      if (id === attempt) {
+        starting = false;
+        change();
+      }
     }
   }
 
-  return {active, options, render, toggle};
+  return {active, busy, options, render, prepare, toggle, close};
 }

@@ -3,18 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#0e0f11">
+  <meta name="theme-color" content="#000000">
   <title>TraderGPT · EUR/USD OTC · 5s</title>
-  <link id="theme" rel="stylesheet" href="/static/style.css?v=live-5s-1">
+  <link rel="preload" href="/static/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link id="theme" rel="stylesheet" href="/static/style.css?v=onyx-5s-1">
   <script defer src="https://telegram.org/js/telegram-web-app.js?62"></script>
-  <script defer src="/static/float.js?v=live-5s-1"></script>
-  <script defer src="/static/live-client.js?v=live-5s-1"></script>
-  <script defer src="/static/app.js?v=live-5s-1"></script>
+  <script defer src="/static/float.js?v=onyx-5s-1"></script>
+  <script defer src="/static/live-client.js?v=onyx-5s-1"></script>
+  <script defer src="/static/charts.js?v=onyx-5s-1"></script>
+  <script defer src="/static/app.js?v=onyx-5s-1"></script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <symbol id="i-logo" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M3 6h27l-4 5H3zM6 14h12v5h-7zM14 15h5v12h-5zM21 14h4v8h-4z"/></symbol>
+    <linearGradient id="metal" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#fff5d7"/><stop offset=".52" stop-color="#f6c77f"/><stop offset="1" stop-color="#b8722c"/></linearGradient>
+    <linearGradient id="goldLine"><stop stop-color="#c7843e"/><stop offset=".34" stop-color="#ffe6b8"/><stop offset=".61" stop-color="#fff9e2"/><stop offset="1" stop-color="#efb562"/></linearGradient>
+    <linearGradient id="goldWash" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#f6ac49" stop-opacity=".53"/><stop offset=".65" stop-color="#e59632" stop-opacity=".14"/><stop offset="1" stop-color="#dc870e" stop-opacity="0"/></linearGradient>
+    <symbol id="i-logo" viewBox="0 0 32 32"><path fill="url(#metal)" stroke="none" d="M2 5h28l-4 5H15l-4 5H6l4-5H2zm11 9h6v14l-6-4zm8-1h4v7l-4 4z"/></symbol>
+    <symbol id="i-pair" viewBox="0 0 47 32">
+      <circle cx="16" cy="16" r="15.25" fill="#183e86" stroke="#8496bb" stroke-width=".85"/>
+      <g fill="#ffda6b"><circle cx="16" cy="6.4" r="1.1" transform="rotate(0 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(30 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(60 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(90 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(120 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(150 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(180 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(210 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(240 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(270 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(300 16 16)"/><circle cx="16" cy="6.4" r="1.1" transform="rotate(330 16 16)"/></g>
+      <circle cx="31" cy="16" r="15.8" fill="#070607" stroke="#070607" stroke-width=".4"/>
+      <clipPath id="usCut"><circle cx="31" cy="16" r="14.5"/></clipPath>
+      <g clip-path="url(#usCut)"><rect x="16" width="31" height="32" fill="#fff5eb"/>
+        <path d="M15 2.6h33M15 7.05h33M15 11.5h33M15 16h33M15 20.5h33M15 24.95h33M15 29.4h33" stroke="#cf3f49" stroke-width="2.3"/>
+        <path d="M16 0h15.5v17H16z" fill="#254787"/><path d="M17 5h14M17 8.4h14M17 11.8h14M17 15.2h14" stroke="#fff" stroke-width="1.2" stroke-dasharray="1.2 1.9"/>
+      </g>
+      <circle cx="31" cy="16" r="14.5" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".8"/>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M9.6 3.7 10.3 2h3.4l.7 1.7 2.1.9 1.8-.7 2.3 2.4-.7 1.8.9 2.1 1.2.6v3l-1.5.7-.9 2 .7 1.7-2.3 2.3-1.8-.7-2 .9-.7 1.3h-3.3l-.7-1.6-2-.8-1.8.7-2.2-2.4.7-1.7-.9-2-1.3-.7v-3.2l1.6-.7.8-2-.7-1.8 2.4-2.3 1.6.7z"/><circle cx="12" cy="12" r="3.5"/></symbol>
+    <symbol id="i-trend" viewBox="0 0 24 24"><path d="m3 17 6-6 4 4 8-9m-6 0h6v6"/></symbol>
+    <symbol id="i-bars" viewBox="0 0 24 24"><path d="M4 20v-6m5 6V4m6 16V9m5 11V6" stroke-width="2.5"/></symbol>
+    <symbol id="i-align" viewBox="0 0 24 24"><path d="M3 6h17M3 12h13M3 18h9" stroke-width="2.4"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5" stroke-width="2.2"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 17v3a1 1 0 0 0 1 1h3m10 0h3a1 1 0 0 0 1-1v-3M3 7V4a1 1 0 0 1 1-1h3m10 0h3a1 1 0 0 1 1 1v3M2 12h5l3-5 4 10 3-5h5"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="m14 3 7 7m-6-6-6.5 5.5L5 9l-2 2 10 10 2-2-.5-3.5L20 9M8 16l-5 5"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0c0 3 1 5 2 6.5l-1 1H4l-1-1C4 15 5 13 5 10ZM10 21h4"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 4v5h5m-4.5-.5A9 9 0 1 1 3.8 16M12 7v5l3 2"/></symbol>
@@ -34,8 +56,8 @@
     <div class="top" id="brandBar">
       <div class="brand"><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg><h1>Trader<span>GPT</span></h1></div>
       <div class="row">
-        <span id="statusPill" class="status"><i></i><span id="status">Connecting</span></span>
-        <button id="refreshBtn" class="iconBtn" aria-label="Reconnect to scanner" title="Reconnect"><svg class="icon"><use href="#i-refresh"/></svg></button>
+        <button id="alertBtn" class="iconBtn" aria-haspopup="dialog" title="Telegram banners" hidden><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="sr" id="alertText">Banners</span></button>
+        <button id="refreshBtn" class="iconBtn" aria-label="Reconnect to scanner" title="Reconnect"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button>
       </div>
     </div>
     <div id="topBar" class="top" hidden>
@@ -56,51 +78,84 @@
   </section>
   <main id="desk" hidden>
     <section class="view" id="view-signals" aria-label="Live scanner">
-      <article class="card hero" id="hero">
-        <div class="pair">
+      <section class="instrument card" aria-label="Market">
+        <svg class="flags" aria-hidden="true"><use href="#i-pair"/></svg>
+        <div class="stack">
           <div class="row"><h2>EUR/USD</h2><span class="otc">OTC</span></div>
-          <span class="period">Pocket Option <b>·</b> 5s</span>
+          <small>Pocket Option</small>
         </div>
+        <span class="period"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg> 5s</span>
+      </section>
+      <article class="card hero" id="hero">
         <div class="readout">
-          <div class="dial" aria-hidden="true">
-            <svg viewBox="0 0 100 100" class="meter">
-              <circle cx="50" cy="50" r="46" class="rail"/>
-              <circle cx="50" cy="50" r="46" class="sweep" pathLength="100" stroke-dasharray="23 77"/>
-              <circle cx="50" cy="50" r="38" class="ticks" pathLength="120" stroke-dasharray="1 3"/>
-            </svg>
-            <svg viewBox="0 0 48 48" class="glyph">
-              <path class="pause" d="M4 25h9l6-16 9 30 6-14h10"/>
-              <path class="arrow" d="M12 36 36 12M14 12h22v22"/>
-            </svg>
-          </div>
+          <div class="dial" aria-hidden="true"><svg class="dialLogo" aria-hidden="true"><use href="#i-logo"/></svg><svg class="icon dialArrow" aria-hidden="true"><use href="#i-trend"/></svg></div>
           <div class="result" aria-live="polite" aria-atomic="true">
-            <span class="eyebrow" id="context">Live scanner</span>
-            <div id="outlook">Starting</div>
-            <p id="reason">Connecting to fresh prices…</p>
+            <span id="context" class="sr"></span>
+            <h2 id="outlook">Starting</h2>
+            <p id="reason">Connecting to the feed…</p>
           </div>
+          <span id="statusPill" class="status"><i></i><span id="status">Connecting</span></span>
         </div>
+        <div class="chart primaryPlot empty" id="plot" role="img" aria-label="Waiting for samples">
+              <svg viewBox="0 0 340 86" preserveAspectRatio="none">
+                <path id="movementArea" class="area"/><path id="movementLine" class="line" vector-effect="non-scaling-stroke"/>
+              </svg>
+              <span class="point" id="movementPoint" hidden></span>
+            </div>
         <div class="timing">
-          <svg class="icon"><use href="#i-signal"/></svg>
-          <span id="timeLabel">Latest sample</span><b id="timeValue">—</b>
+          <span id="timeLabel">Latest sample</span>
+          <span id="moves" role="img" aria-label="Gathering samples"></span>
+          <b id="timeValue">—</b>
         </div>
       </article>
-      <div class="actions">
-        <button class="btn gold" id="pinBtn" aria-haspopup="dialog"><svg class="icon"><use href="#i-pin"/></svg>Always on Top<span id="pinMark" hidden></span></button>
-        <button class="btn secondary" id="alertBtn" aria-haspopup="dialog"><svg class="icon"><use href="#i-bell"/></svg><span id="alertText">Banners</span></button>
-      </div>
-      <div class="sectionHead"><h3>Last signal</h3><button class="textBtn" id="historyBtn">History <svg class="icon"><use href="#i-right"/></svg></button></div>
-      <button class="card last" id="lastBtn" aria-haspopup="dialog" disabled>
-        <span class="tile"><svg class="icon"><use href="#i-history"/></svg></span>
-        <span class="stack"><strong id="lastSide">No signal yet</strong><small id="lastTime">The next call will stay here.</small></span>
+      <button class="last" id="lastBtn" aria-haspopup="dialog" disabled>
+        <svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>Last signal</span>
+        <strong id="lastSide">None yet</strong>
+        <time id="lastTime"></time>
         <span class="tag" id="lastFlag" hidden></span>
-        <svg class="icon chevron"><use href="#i-right"/></svg>
+        <svg class="icon chevron" aria-hidden="true"><use href="#i-right"/></svg>
       </button>
-      <div class="card tape">
-        <div class="pair"><h3>Price movement</h3><small>Last 5 seconds</small></div>
-        <div id="moves" role="img" aria-label="Gathering samples"></div>
-        <div class="pair"><small id="sampleInfo">Connecting…</small><small id="source">OTCFeed</small></div>
+      <div class="sectionHead"><h3>Live indicators</h3><button id="chartInfo" aria-haspopup="dialog"><span id="sampleInfo">Collecting</span><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+      <div class="metrics">
+        <button class="card metric" id="momentumCard" aria-haspopup="dialog">
+          <span class="metricHead"><svg class="icon" aria-hidden="true"><use href="#i-signal"/></svg>Momentum<b id="momentumValue">—</b></span>
+          <span class="chart" aria-hidden="true">
+              <svg viewBox="0 0 148 36" preserveAspectRatio="none">
+                <path id="momentumArea" class="area"/><path id="momentumLine" class="line" vector-effect="non-scaling-stroke"/>
+              </svg>
+              <span class="point" id="momentumPoint" hidden></span>
+            </span>
+        </button>
+        <button class="card metric" id="trendCard" aria-haspopup="dialog">
+          <span class="metricHead"><svg class="icon" aria-hidden="true"><use href="#i-trend"/></svg>Trend<b id="trendValue">—</b></span>
+          <span class="chart" aria-hidden="true">
+              <svg viewBox="0 0 148 36" preserveAspectRatio="none">
+                <path id="trendArea" class="area"/><path id="trendLine" class="line" vector-effect="non-scaling-stroke"/>
+              </svg>
+              <span class="point" id="trendPoint" hidden></span>
+            </span>
+        </button>
+        <button class="card metric" id="alignmentCard" aria-haspopup="dialog">
+          <span class="metricHead"><svg class="icon" aria-hidden="true"><use href="#i-align"/></svg>Alignment<b id="alignmentValue">—</b></span>
+          <span class="chart" aria-hidden="true">
+              <svg viewBox="0 0 148 36" preserveAspectRatio="none">
+                <path id="alignmentArea" class="area"/><path id="alignmentLine" class="line" vector-effect="non-scaling-stroke"/>
+              </svg>
+              <span class="point" id="alignmentPoint" hidden></span>
+            </span>
+        </button>
+        <button class="card metric" id="activityCard" aria-haspopup="dialog">
+          <span class="metricHead"><svg class="icon" aria-hidden="true"><use href="#i-bars"/></svg>Activity<b id="activityValue">—</b></span>
+          <span id="activityBars" aria-hidden="true"></span>
+        </button>
       </div>
-      <p class="footnote">Experimental signals only. No trades or verified win rate.</p>
+      <div class="sourceNote"><span id="source">OTCFeed</span> · Experimental · Demo only</div>
+      <div class="actions" id="floatDock">
+        <button class="btn gold" id="pinBtn" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-window"/></svg><span id="floatLabel">Always on Top</span><span id="pinMark" hidden></span>
+        </button>
+        <button id="displayBtn" class="iconBtn" aria-label="Display and pin options" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg></button>
+      </div>
     </section>
 
     <section class="view" id="view-history" aria-label="History" hidden>
@@ -122,6 +177,9 @@
       <button class="card route" id="alertSettings"><svg class="icon"><use href="#i-bell"/></svg>Telegram banners<span id="alertStatus"></span><svg class="icon"><use href="#i-right"/></svg></button>
       <label class="card row switchRow"><span class="stack"><strong>Vibrate on a new call</strong><small>On supported Telegram clients</small></span>
         <input type="checkbox" id="vibrate"><i class="switch"></i></label>
+      <label class="card row switchRow"><span class="stack"><strong>Large signal cards</strong><small>Show each new call over the scanner</small></span>
+        <input type="checkbox" id="fullCalls"><i class="switch"></i></label>
+      <button class="card route" id="historyBtn"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>Signal history<span></span><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
       <h3 class="sectionTitle">Render session</h3>
       <div class="card stats">
         <div><b id="signals">—</b><small>Signals</small></div>
@@ -143,24 +201,44 @@
     </section>
   </main>
 
+  <div id="signalStage" hidden>
+    <button type="button" id="signalCard" aria-label="Return to scanner">
+      <span class="miniPair"><svg class="flags" aria-hidden="true"><use href="#i-pair"/></svg> EUR/USD <span class="otc">OTC</span><b>5s</b></span>
+      <span class="signalHalo"><svg class="icon" aria-hidden="true"><use href="#i-trend"/></svg></span>
+      <strong id="signalWord" aria-live="assertive" aria-atomic="true"></strong>
+      <span class="windowStamp" id="signalTime"></span>
+      <span id="signalReason"></span>
+      <span class="returnTag"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg> Back to scanner</span>
+    </button>
+  </div>
   <nav class="tabs" id="tabs" aria-label="Sections" hidden>
-    <button data-view="signals" aria-current="page"><svg class="icon"><use href="#i-signal"/></svg>Scanner</button>
+    <button data-view="signals" aria-current="page"><svg class="icon"><use href="#i-grid"/></svg>Scanner</button>
     <button data-view="history"><svg class="icon"><use href="#i-history"/></svg>History</button>
-    <button data-view="settings"><svg class="icon"><use href="#i-person"/></svg>Settings</button>
+    <button data-view="settings"><svg class="icon"><use href="#i-gear"/></svg>Settings</button>
   </nav>
 </div>
 
+<dialog id="infoSheet" aria-labelledby="infoTitle">
+  <div class="sheetHead"><h2 id="infoTitle">Live indicators</h2><button class="iconBtn close" aria-label="Close explanation"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <p>The gold line shows relative EUR/USD OTC movement, not a price chart. Each step is a sampled move grouped into one of four sizes. Flat prices add no step.</p>
+  <div class="explainer"><strong>Momentum</strong><p>Net movement divided by total movement over 5s, from −100 to +100. This is not a win probability.</p></div>
+  <div class="explainer"><strong>Trend</strong><p>Compares fast and slow averages of the movement line. Flat means the averages are close.</p></div>
+  <div class="explainer"><strong>Alignment</strong><p>How many non-flat moves agreed with the majority over 5s. A tie splits evenly.</p></div>
+  <div class="explainer"><strong>Activity</strong><p>Bar height shows each move’s size. The label summarizes average size over 5s.</p></div>
+  <p>Indicators describe observed samples, not future results. A stale feed clears the charts.</p>
+  <button class="btn secondary wide close">Got it</button>
+</dialog>
 <dialog id="pinSheet" aria-labelledby="pinTitle">
-  <div class="sheetHead"><h2 id="pinTitle">Always on Top</h2><button class="iconBtn close" aria-label="Close options"><svg class="icon"><use href="#i-x"/></svg></button></div>
+  <div class="sheetHead"><h2 id="pinTitle">Display options</h2><button class="iconBtn close" aria-label="Close options"><svg class="icon"><use href="#i-x"/></svg></button></div>
   <div class="floatInfo">
-    <div class="row"><svg class="icon"><use href="#i-window"/></svg><strong>Float over Pocket Option</strong></div>
-    <p id="floatHint">Checking picture-in-picture support…</p>
-    <button class="btn gold wide" id="floatBtn" hidden>Open floating signal</button>
+    <div class="row"><svg class="icon"><use href="#i-window"/></svg><strong>Always on Top</strong></div>
+    <p id="floatHint" role="status">Checking picture-in-picture support…</p>
+    <button class="btn gold wide" id="floatBtn" aria-describedby="floatHint" hidden>Open floating signal</button>
     <button class="btn secondary wide" id="pinBanners">Use Telegram banners</button>
   </div>
   <label class="row switchRow">
     <svg class="icon"><use href="#i-pin"/></svg>
-    <span class="stack"><strong>Pin in Mini App</strong><small>Keep the call above all tabs. Tap it to jump back.</small></span>
+    <span class="stack"><strong>Pin inside Mini App</strong><small>Keep the signal above History and Settings.</small></span>
     <input type="checkbox" id="barToggle"><i class="switch"></i>
   </label>
   <label class="row switchRow">
@@ -173,8 +251,8 @@
 </dialog>
 <dialog id="alertSheet" aria-labelledby="alertTitle">
   <div class="sheetHead"><h2 id="alertTitle">Telegram banners</h2><button class="iconBtn close" aria-label="Close alerts"><svg class="icon"><use href="#i-x"/></svg></button></div>
-  <p>Switch to Pocket Option and get HIGHER or LOWER in Telegram notifications for 5 minutes. Tap a notification to return to the chat. At most one every 15 seconds.</p>
-  <p>Enable Telegram previews on your device. Alerts can arrive late; always check the end time.</p>
+  <p>Switch to Pocket Option and get HIGHER or LOWER in Telegram notifications for 5 minutes. Tap a banner, then Open 5s scanner to review. At most one every 15 seconds.</p>
+  <p>Allow Telegram notification previews on your device. Banners are not a permanent overlay and can arrive late. Check the end time.</p>
   <p id="watchHint"></p>
   <button class="btn gold wide" id="watchBtn" disabled>Start banners · 5 min</button>
   <button class="btn secondary wide" id="testBtn" disabled>Send test notification</button>
@@ -182,7 +260,7 @@
 </dialog>
 <dialog id="detailSheet" aria-labelledby="detailTitle">
   <div class="sheetHead"><h2 id="detailTitle">Signal details</h2><button class="iconBtn close" aria-label="Close details"><svg class="icon"><use href="#i-x"/></svg></button></div>
-  <div id="review"><span class="eyebrow" id="detailState">Past signal</span><strong id="detailSide"></strong><p id="detailReason"></p></div>
+  <div id="review"><span class="eyebrow" id="detailState">Past signal</span><div class="detailDirection"><svg class="icon" aria-hidden="true"><use href="#i-trend"/></svg><strong id="detailSide"></strong></div><p id="detailReason"></p></div>
   <div class="kv"><span>Pair</span><b>EUR/USD OTC · 5s</b></div>
   <div class="kv"><span>Issued</span><b id="detailStart"></b></div>
   <div class="kv"><span>End</span><b id="detailEnd"></b></div>

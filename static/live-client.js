@@ -17,12 +17,29 @@ function createLiveClient(initData, update, denied) {
       typeof c.reason === 'string';
   }
 
+  function validTrace(rows, sample) {
+    // Older deployments have no chart. Never reverse-engineer it from a
+    // prediction or extrapolate through gaps in the feed.
+    if (rows === undefined) return true;
+    if (!Array.isArray(rows) || rows.length > 40) return false;
+    let previous;
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 2) return false;
+      const [t,move] = row;
+      if (!Number.isSafeInteger(t) || t < 1 || !Number.isInteger(move) || Math.abs(move) > 4 ||
+          (previous && (t <= previous || t - previous > 2450))) return false;
+      previous = t;
+    }
+    return !rows.length || previous === sample;
+  }
+
   function accept(data) {
     if (data.symbol !== 'EUR/USD OTC' || data.instrument !== 'po.EURUSD_otc' ||
         data.period_seconds !== 5 || !Number.isSafeInteger(data.server_ms) ||
         !Number.isSafeInteger(data.revision) || data.revision < 0 ||
         !Number.isSafeInteger(data.held_ms) || data.held_ms < 0 ||
         typeof data.reason !== 'string' || !Array.isArray(data.moves) ||
+        !validTrace(data.trace,data.sample_ms) ||
         data.moves.length > 10 || data.moves.some(m => ![0,1,-1].includes(m)) ||
         (data.call && (!validCall(data.call) || data.call.issued_ms > data.server_ms)) ||
         (data.history && (!Array.isArray(data.history) || data.history.length > 48 ||

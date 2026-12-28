@@ -24,6 +24,7 @@ PARAMS = {"symbol": INSTRUMENT, "broker": BROKER}
 SAMPLE_SECONDS = 1.60
 REQUEST_LIMIT = 58
 SCALE = 1_000_000
+TRACE_SIZE = 40
 
 
 class NoData(Exception):
@@ -242,10 +243,20 @@ def direction(points):
     return side, f"{agree} of {len(moving)} price moves went {word}."
 
 
+def movement_band(delta):
+    """A coarse signed activity band, never a quote or a reversible price delta."""
+    if not delta:
+        return 0
+    size = abs(delta)
+    band = 1 + (size >= 15) + (size >= 35) + (size >= 75)
+    return band if delta > 0 else -band
+
+
 class Window:
     """Continuous analysis with a single, non-overlapping five-second call."""
     def __init__(self):
         self.points = deque(maxlen=128)
+        self.trace = deque(maxlen=TRACE_SIZE)
         self.history = deque(maxlen=48)
         self.samples = self.checks = self.signals = 0
         self.start = self.evidence = 0
@@ -254,6 +265,7 @@ class Window:
 
     def clear(self, phase, reason):
         self.points.clear()
+        self.trace.clear()
         self.start = self.evidence = 0
         self.active = None
         self.phase, self.reason = phase, reason
@@ -279,6 +291,10 @@ class Window:
         if t - self.evidence > FRESH_MS:
             self.clear("delayed", "Waiting for a fresh price.")
             return
+        # The chart is separate from the scoring window. Only coarse movement
+        # bands are shared with signed viewers; a gap starts a new chart.
+        delta = item.price - self.points[-1].price if self.points else 0
+        self.trace.append((t, movement_band(delta)))
         self.samples += 1
         self.points.append(item)
         # Retain the last observation at or before the left boundary as a
@@ -315,4 +331,5 @@ class Window:
         return {"phase": phase, "reason": reason, "call": call, "sample_ms": latest,
                 "fresh_until_ms": fresh, "samples": self.samples, "checks": self.checks,
                 "signals": self.signals, "warm_ms": min(HORIZON_MS, latest - self.start) if latest else 0,
+                "trace": list(self.trace) if phase in ("warming", "scanning", "signal") else [],
                 "moves": [(b.price > a.price) - (b.price < a.price) for a, b in zip(pts, pts[1:])][-10:]}

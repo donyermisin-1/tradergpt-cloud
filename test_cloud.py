@@ -233,6 +233,41 @@ class DataTests(unittest.TestCase):
         self.assertNotIn('"price"',json.dumps(list(w.history)))
         self.assertNotIn('"close"',json.dumps(w.view(NOW*1000+499000)))
 
+    def test_movement_trace_is_coarse_bounded_and_never_crosses_a_gap(self):
+        self.assertEqual([market.movement_band(d) for d in (0, 1, 14, 15, 34, 35, 74, 75, -300)],
+                         [0, 1, 1, 2, 2, 3, 3, 4, -4])
+        w = market.Window()
+        now = NOW * 1000
+        for i in range(50):
+            now += 1600
+            w.accept(point(now, i * 2))
+        v = w.view(now)
+        self.assertEqual(v["trace"], [(now - i * 1600, 2) for i in reversed(range(40))])
+        self.assertEqual(v["call"]["side"], 1)
+        self.assertEqual(w.view(now + market.FRESH_MS)["trace"], [])
+        w.accept(point(now + 3000, -10))
+        self.assertEqual(w.view(now + 3000)["trace"], [(now + 3000, 0)])
+        self.assertEqual(w.view(now + 3000)["moves"], [])
+        w.clear("idle", "no viewers")
+        self.assertEqual(w.view(now + 3000)["trace"], [])
+        self.assertTrue(w.history)
+
+    def test_chart_has_no_invented_steps_and_does_not_change_scoring(self):
+        w = market.Window()
+        end = NOW * 1000
+        result = move(w, -1, end)
+        self.assertEqual(result["trace"], [(end - 5000, 0)] +
+                         [(end - 1000 * i, -1) for i in reversed(range(5))])
+        self.assertEqual(result["moves"], [-1] * 5)
+        self.assertEqual(result["call"]["side"], -1)
+        self.assertEqual(result["call"]["expires_ms"], end + 5000)
+        self.assertEqual(w.checks, 1)
+        self.assertEqual(w.signals, 1)
+        w.accept(point(end + 1000, -5))
+        self.assertEqual(w.view(end + 1000)["trace"][-1], (end + 1000, 0))
+        w.accept(point(end + 900, 5))
+        self.assertEqual(w.view(end + 1000)["trace"], [])
+
     def test_miniapp_authentication(self):
         self.assertEqual(validate_init_data(auth(), TOKEN, NOW)["id"], int(CHAT))
         for raw in [auth(NOW - 3601), auth(NOW + 31), auth() + "&auth_date=42", auth() + "0", "x", ""]:
@@ -662,10 +697,12 @@ class ApiTests(unittest.TestCase):
         guest = self.client.post("/api/me", json={}).json()
         self.assertNotIn("last_signal", guest)
         self.assertNotIn("history", guest)
+        self.assertNotIn("trace", guest)
         self.assertNotIn(CHAT, json.dumps(guest))
         self.assertNotIn("pin_id", json.dumps(guest))
         self.assertNotIn("user", guest)
         self.assertNotIn("history", self.client.get("/health").json())
+        self.assertNotIn("trace", self.client.get("/health").json())
         user = self.client.post("/api/settings", json=dict(body, enabled=False)).json()["user"]
         self.assertFalse(user["pinned"])
         self.assertEqual(self.net.posted[-1][0], "unpinChatMessage")
@@ -702,7 +739,8 @@ class ApiTests(unittest.TestCase):
         self.assertFalse(self.bot.live.active())
 
     def test_pages(self):
-        for path in ("/", "/app", "/static/app.js", "/static/style.css", "/static/float.js", "/static/live-client.js", "/terms", "/privacy"):
+        for path in ("/", "/app", "/static/app.js", "/static/style.css", "/static/float.js", "/static/live-client.js", "/static/charts.js",
+                     "/static/inter-latin.woff2", "/static/inter-OFL.txt", "/terms", "/privacy"):
             self.assertEqual(self.client.get(path).status_code, 200)
 
 

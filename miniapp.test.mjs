@@ -7,7 +7,7 @@ import {webcrypto} from 'node:crypto';
 
 const asset = name => readFileSync(new URL('./static/'+name,import.meta.url),'utf8');
 const html = asset('index.html');
-const js = ['float.js','live-client.js','app.js'].map(asset).join('\n');
+const js = ['float.js','live-client.js','charts.js','app.js'].map(asset).join('\n');
 const css = asset('style.css');
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
 const signed = 'TEST_ONLY_TELEGRAM_DATA';
@@ -32,15 +32,19 @@ function frame(side=1,ms=start) {
   return {symbol:'EUR/USD OTC',instrument:'po.EURUSD_otc',period_seconds:5,server_ms:ms,revision:10,
     held_ms:0,source:'preview',phase:c?'signal':'scanning',reason:c?.reason||'Mixed prices.',
     call:c,sample_ms:ms,fresh_until_ms:ms+2450,signals:2,checks:9,samples:14,moves:[1,0,-1,1],
+    trace:[[ms-5800,0],[ms-4300,2],[ms-2900,0],[ms-1400,-1],[ms,3]],
     history:[...(c?[c]:[]),call(-1,ms-20000)],watch_until_ms:null};
 }
 
 async function fixture({guest=false, reduced=false, pip=false, video=false, stored=false,
-  failure=0,http=false,storage=true}={}) {
+  failure=0,http=false,storage=true,embed=false,gesture=true,webkit=false,manualHandoff=false}={}) {
   let ms=start,mono=0,nowTimer=0,latest=frame(),trackStopped=false;
   const sockets=[],calls=[],timers=new Map(),intervals=[],saved=new Map(),haptic=[],events={},paint=[];
   if(stored) saved.set('tradergpt.otc.pin.v1','1');
   const nodes=Object.fromEntries(ids.map(id=>[id,el(id)]));
+  for(const [,tag] of html.matchAll(/<([a-z][^<>]+\bid="[^"]+"[^<>]*)>/gi)) {
+    if(/\shidden(?:\s|$)/.test(tag))nodes[tag.match(/\bid="([^"]+)"/)[1]].hidden=true;
+  }
   const tabs=[...html.matchAll(/data-view="([^"]+)"/g)].map(m=>({...el('tab'),dataset:{view:m[1]}}));
   const doc={...el('document'),body:el('body'),hidden:false,createElement:el,
     querySelectorAll(sel){return sel==='.tabs button'?tabs:[];},
@@ -50,18 +54,30 @@ async function fixture({guest=false, reduced=false, pip=false, video=false, stor
   const pop={...el('popup'),document:{head:el('head'),body:el('body'),createElement:el},
     setInterval(fn){this.tick=fn;return 2;},clearInterval(){},
     close(){this.closed=true;this.fire('pagehide');}};
+  win.navigator={userActivation:{isActive:gesture}};
+  if(embed)win.top={};
   if(pip)win.documentPictureInPicture={async requestWindow(){
-    if(pip==='blocked')throw Error('denied');return pop;}};
+    if(pip==='blocked')throw Error('denied');
+    if(pip==='hang')return new Promise(resolve=>{win.finish=()=>resolve(pop);});
+    if(pip==='closed')pop.closed=true;
+    if(pip==='hidden')pop.document.visibilityState='hidden';
+    if(pip==='detached')win.documentPictureInPicture.window=null;
+    return pop;}};
   if(video) {
-    doc.pictureInPictureEnabled=true;
+    doc.pictureInPictureEnabled=!webkit;
     win.HTMLVideoElement={prototype:{requestPictureInPicture(){}}};
+    if(webkit)win.HTMLVideoElement.prototype.webkitSetPresentationMode=()=>{};
     win.HTMLCanvasElement={prototype:{captureStream(){}}};
     doc.createElement=name=>{
       const x=el(name);
-      if(name==='video')Object.assign(x,{async play(){},pause(){},async requestPictureInPicture(){
+      if(name==='video')Object.assign(x,{async play(){
+        if(video==='slow')return new Promise(()=>{});
+        if(video==='no-play')throw Error('no playback');
+      },pause(){},async requestPictureInPicture(){
         if(video==='blocked')throw Error('denied');
+        if(video==='unconfirmed')return;
         doc.pictureInPictureElement=x;
-      }});
+      },webkitSetPresentationMode(mode){x.webkitPresentationMode=mode;x.fire('webkitpresentationmodechanged');}});
       if(name==='canvas')Object.assign(x,{captureStream:()=>({getTracks:()=>[{stop(){trackStopped=true;}}]}),
         getContext(){return {fillRect(){},fillText(s){paint.push(s);}};}});
       return x;
@@ -82,7 +98,9 @@ async function fixture({guest=false, reduced=false, pip=false, video=false, stor
   const user={name:'Test',pinned:false,pin_status:'off',enabled:true};
   const ctx=createContext({window:win,document:doc,crypto:webcrypto,
     location:{host:'example.test'},performance:{now:()=>mono},Date:Clock,AbortController,
-    setTimeout(fn,delay){timers.set(++nowTimer,{fn,delay});return nowTimer;},
+    setTimeout(fn,delay){
+      if(delay===360&&!manualHandoff){queueMicrotask(fn);return ++nowTimer;}
+      timers.set(++nowTimer,{fn,delay});return nowTimer;},
     clearTimeout(id){timers.delete(id);},setInterval(fn){intervals.push(fn);return intervals.length;},
     async fetch(path, opts){
       const body=JSON.parse(opts.body);
@@ -162,7 +180,7 @@ test('holds only a fresh five-second call; stale and delayed responses clear all
   g.reply({...frame(1,start+4000),call:call(1),history:[call(1)],held_ms:4000});
   assert.equal(g.n.outlook.textContent,'HIGHER');
   g.advance(1000);g.tick();
-  assert.equal(g.n.outlook.textContent,'Scanning');
+  assert.equal(g.n.outlook.textContent,'Analyzing…');
   assert.equal(g.n.lastFlag.textContent,'Past');
 });
 
@@ -212,7 +230,7 @@ test('invalid Telegram launch data locks the scanner and does not retry as a gue
 test('last call stays reviewable, history is filterable, past calls cannot become active',async()=>{
   const f=await fixture(),n=f.n;
   f.reply(frame(0));
-  assert.equal(n.outlook.textContent,'Scanning');
+  assert.equal(n.outlook.textContent,'Analyzing…');
   assert.equal(n.lastFlag.textContent,'Past');
   n.lastBtn.onclick();
   assert.equal(n.detailSheet.open,true);
@@ -253,7 +271,7 @@ test('hiding and Telegram minimization both stop listening; resume is automatic'
 test('Mini App pin, chat pin, test and banner consent are separate actions',async()=>{
   const f=await fixture(),n=f.n;
   f.reply();
-  n.pinBtn.onclick();
+  n.displayBtn.onclick();
   n.barToggle.checked=true;n.barToggle.onchange();
   assert.equal(n.topBar.hidden,false);
   assert.equal(n.head.classList.contains('sticky'),true);
@@ -284,9 +302,10 @@ test('Mini App pin, chat pin, test and banner consent are separate actions',asyn
 test('no external links or invented overlay if Telegram does not support picture-in-picture',async()=>{
   for(const pip of [false,'blocked']){
     const f=await fixture({pip});
-    f.n.pinBtn.onclick();
-    if(pip)await f.n.floatBtn.onclick();
-    assert.equal(f.n.floatBtn.hidden,true);
+    await f.n.pinBtn.onclick();
+    assert.equal(f.n.pinSheet.open,true);
+    assert.equal(f.n.pinMark.hidden,true);
+    assert.equal(f.n.floatBtn.hidden,!pip);
     assert.match(f.n.floatHint.textContent,/Telegram/);
     f.n.pinBanners.onclick();
     assert.equal(f.n.alertSheet.open,true);
@@ -297,7 +316,7 @@ test('no external links or invented overlay if Telegram does not support picture
 test('document PiP follows the signal, can show last, and stays active with parent hidden',async()=>{
   const f=await fixture({pip:true});
   f.reply();
-  f.n.pinBtn.onclick();await f.n.floatBtn.onclick();
+  await f.n.pinBtn.onclick();
   const [head,side,time]=f.pop.document.body.children;
   assert.match(side.textContent,/HIGHER/);
   assert.match(time.textContent,/UTC/);
@@ -320,9 +339,9 @@ test('document PiP follows the signal, can show last, and stays active with pare
 test('video PiP draws only the scanner and releases its canvas track',async()=>{
   const f=await fixture({video:true});
   f.reply(frame(-1));
-  f.n.pinBtn.onclick();
+  f.n.pinBtn.fire('pointerdown');
+  await f.n.pinBtn.onclick();
   assert.equal(f.n.floatBtn.hidden,false);
-  await f.n.floatBtn.onclick();
   assert.ok(f.paint.some(t=>t.includes('LOWER')));
   assert.ok(f.paint.every(t=>!t.includes(signed)));
   f.advance(2600);f.tick();
@@ -330,9 +349,11 @@ test('video PiP draws only the scanner and releases its canvas track',async()=>{
   await f.n.floatBtn.onclick();
   assert.equal(f.trackStopped(),true);
   const g=await fixture({video:'blocked'});
-  g.n.pinBtn.onclick();await g.n.floatBtn.onclick();
+  await g.n.pinBtn.onclick();
   assert.equal(g.trackStopped(),true);
-  assert.equal(g.n.floatBtn.hidden,true);
+  assert.equal(g.n.pinMark.hidden,true);
+  assert.equal(g.n.pinSheet.open,true);
+  assert.equal(g.n.floatBtn.disabled,false);
 });
 
 test('settings store failure does not disable the signal stream',async()=>{
@@ -350,4 +371,284 @@ test('reduced motion and vibrate switch both silence new-call haptics',async()=>
   const g=await fixture();
   g.n.vibrate.checked=false;g.n.vibrate.onchange();g.reply();
   assert.equal(g.haptic.length,0);
+});
+
+test('live cover appears once per call, dismisses without losing the feed, and expires safely',async()=>{
+  const f=await fixture(),n=f.n;
+  f.reply(frame(-1));
+  assert.equal(n.signalStage.hidden,false);
+  assert.equal(n.signalWord.textContent,'LOWER');
+  assert.equal(n.signalStage.dataset.tone,'down');
+  assert.match(n.signalTime.textContent,/UTC/);
+  assert.equal(f.doc.body.classList.contains('showingCall'),true);
+  n.signalCard.onclick();
+  assert.equal(n.signalStage.hidden,true);
+  assert.equal(n.outlook.textContent,'LOWER');
+  f.reply(frame(-1));
+  assert.equal(n.signalStage.hidden,true);
+  assert.equal(f.haptic.length,1);
+  f.advance(5200);
+  f.reply({...frame(1,start+5200),held_ms:5200});
+  assert.equal(n.signalWord.textContent,'HIGHER');
+  assert.equal(n.signalStage.hidden,false);
+  f.advance(2450);
+  f.tick();
+  assert.equal(n.signalStage.hidden,true);
+  assert.equal(n.lastFlag.textContent,'Past');
+  assert.equal(n.movementLine.d,'');
+  assert.equal(n.momentumValue.textContent,'—');
+  assert.equal(n.activityBars.children.length,0);
+  assert.equal(f.doc.body.classList.contains('showingCall'),false);
+});
+
+test('large calls do not take over other tabs or sheets and can be turned off locally',async()=>{
+  const f=await fixture(),n=f.n;
+  f.reply(frame(0));
+  n.trendCard.onclick();
+  assert.equal(n.infoSheet.open,true);
+  f.reply();
+  assert.equal(n.signalStage.hidden,true);
+  f.events.back();f.tabs[1].onclick();
+  f.advance(5000);
+  f.reply({...frame(-1,start+5000),held_ms:5000});
+  assert.equal(n.signalStage.hidden,true);
+  f.tabs[2].onclick();
+  n.fullCalls.checked=false;n.fullCalls.onchange();
+  assert.equal(f.saved.get('tradergpt.otc.largeCards.v1'),'0');
+  f.tabs[0].onclick();
+  f.advance(5000);f.reply({...frame(1,start+10000),held_ms:5000});
+  assert.equal(n.signalStage.hidden,true);
+  assert.equal(n.outlook.textContent,'HIGHER');
+  assert.equal(f.calls.length,1);
+});
+
+test('one tap tries document then video; closing clears the indicator even with other pins on',async()=>{
+  const f=await fixture({pip:'blocked',video:true,stored:true});
+  f.reply();
+  const n=f.n;
+  n.chatToggle.checked=true;await n.chatToggle.onchange();
+  assert.equal(n.pinMark.hidden,true);
+  assert.equal(n.pinBtn['aria-pressed'],'false');
+  n.pinBtn.fire('pointerdown');
+  await n.pinBtn.onclick();
+  assert.equal(n.pinBtn['aria-pressed'],'true');
+  assert.equal(n.pinMark.hidden,false);
+  assert.equal(n.pinStatus.textContent,'Floating');
+  assert.match(n.floatLabel.textContent,/Close/);
+  assert.equal(f.paint.includes('↗ HIGHER'),true);
+  f.doc.hidden=true;f.doc.fire('visibilitychange');f.events.deactivated();
+  assert.ok(!f.sockets[0].closed);
+  f.advance(2600);f.tick();
+  assert.equal(f.paint.some(x=>x.startsWith('Past: ↗ HIGHER')),true);
+  await n.pinBtn.onclick();
+  assert.equal(f.sockets[0].closed,true);
+  assert.equal(n.pinMark.hidden,true);
+  assert.equal(n.pinBtn['aria-pressed'],'false');
+  assert.equal(n.topBar.hidden,false);
+  assert.equal(n.chatToggle.checked,true);
+  assert.deepEqual(f.calls.map(c=>c.path),['/api/me','/api/pin']);
+});
+
+test('embedded Telegram skips document mode and video failure is never reported as success',async()=>{
+  const f=await fixture({pip:true,video:true,embed:true});
+  f.reply();
+  await f.n.pinBtn.onclick();
+  assert.equal(f.pop.document.body.children.length,0);
+  assert.equal(f.n.pinMark.hidden,false);
+  assert.ok(f.paint.includes('↗ HIGHER'));
+  await f.n.pinBtn.onclick();
+  for(const video of ['unconfirmed','blocked','no-play']){
+    const g=await fixture({video});
+    await g.n.pinBtn.onclick();
+    assert.equal(g.n.pinSheet.open,true);
+    assert.equal(g.n.pinBtn['aria-pressed'],'false');
+    assert.ok(g.trackStopped());
+    assert.equal(g.n.floatBtn.disabled,false);
+    assert.equal(g.calls.length,1);
+  }
+});
+
+test('when native activation is consumed the user can explicitly retry video mode',async()=>{
+  const f=await fixture({pip:'blocked',video:true,gesture:false});f.reply();
+  await f.n.pinBtn.onclick();
+  assert.equal(f.n.pinSheet.open,true);
+  assert.equal(f.n.pinMark.hidden,true);
+  assert.match(f.n.floatHint.textContent,/another tap/);
+  await f.n.floatBtn.onclick();
+  assert.equal(f.n.pinSheet.open,false);
+  assert.equal(f.n.pinMark.hidden,false);
+  await f.n.pinBtn.onclick();
+  assert.equal(f.trackStopped(),true);
+});
+
+test('a hung or closed window request recovers; late success cannot create a ghost window',async()=>{
+  for(const opts of [{pip:'hang'},{video:'slow'},{pip:'closed'}]){
+    const f=await fixture(opts);
+    const pending=f.n.pinBtn.onclick();
+    if(opts.pip!=='closed'){
+      assert.equal(f.n.pinBtn.disabled,true);
+      f.timeout(3200);
+    }
+    await pending;
+    assert.equal(f.n.pinMark.hidden,true);
+    assert.equal(f.n.pinSheet.open,true);
+    assert.equal(f.n.pinBtn.disabled,false);
+    if(opts.video)assert.equal(f.trackStopped(),true);
+    if(f.win.finish){
+      f.win.finish();await flush();
+      assert.equal(f.pop.closed,true);
+      assert.equal(f.n.pinMark.hidden,true);
+    }
+  }
+});
+
+test('WebKit presentation and a frozen document release local media and viewing leases',async()=>{
+  const f=await fixture({video:true,webkit:true});
+  f.reply();
+  await f.n.pinBtn.onclick();
+  assert.equal(f.n.pinMark.hidden,false);
+  f.doc.fire('freeze');await flush();
+  assert.equal(f.sockets[0].closed,true);
+  assert.equal(f.trackStopped(),true);
+  assert.equal(f.n.pinMark.hidden,true);
+  f.doc.fire('resume');await flush();
+  assert.equal(f.sockets.length,2);
+});
+
+test('relative plots use only bounded, contiguous observation bands, not speculative prices',async()=>{
+  const f=await fixture();
+  f.reply(frame(0));
+  assert.match(f.n.movementLine.d,/^M1 /);
+  assert.doesNotMatch(f.n.momentumLine.d,/NaN|Infinity/);
+  assert.equal(f.n.activityBars.children.length,4);
+  assert.equal(f.n.momentumValue.textContent,'+67');
+  assert.equal(f.n.alignmentValue.textContent,'2 / 3');
+  assert.equal(f.n.activityValue.textContent,'Low');
+  assert.equal(f.n.trendValue.textContent,'Rising');
+  f.advance(100);f.reply({...frame(0,start+100),trace:[[start+100,0]]});
+  assert.equal(f.n.movementLine.d,'');
+  assert.equal(f.n.trendValue.textContent,'—');
+  for(const trace of [[[start-3000,0],[start,1]],[[start,5]],[[start,3.5]],[[start-1,1]],
+    [[start,0],[start,1]],[[start,1,2]],Array(41).fill([start,1]),null]){
+    const g=await fixture();
+    g.reply({...frame(1),trace});
+    assert.equal(g.n.outlook.textContent,'No data');
+    assert.equal(g.n.movementLine.d,'');
+    assert.equal(g.n.signalStage.hidden,true);
+  }
+});
+
+test('five-second metrics skip the left boundary, while trend retains earlier movement',async()=>{
+  const f=await fixture();
+  const data=runInContext('marketSeries([[1,0],[1000,-4],[2600,0],[4200,1],[6000,2]])',f.ctx);
+  assert.deepEqual(Array.from(data.values),['+100','Falling','2 / 2','Low']);
+  const flat=runInContext('marketSeries([[10,0],[1350,0],[2600,0]])',f.ctx);
+  assert.deepEqual(Array.from(flat.values),['0','Flat','Flat','Flat']);
+  assert.deepEqual(Array.from(runInContext('marketSeries([]).values',f.ctx)),['—','—','—','—']);
+  assert.equal(runInContext('lineShape([0,0,0], 100, 24).y',f.ctx),12);
+});
+
+test('the new view is self-hosted and there is no external pop-out or credential relay',()=>{
+  assert.match(html,/id="signalStage"/);
+  assert.match(html,/id="activityBars"/);
+  assert.match(html,/id="floatDock"/);
+  assert.match(css,/--bg:#000000/);
+  assert.match(css,/url\('\/static\/inter-latin\.woff2'\)/);
+  assert.doesNotMatch(js,/window\.open|window\.location|sendBeacon|openLink\(|navigator\.clipboard|requestNotificationPermission|postMessage\(/);
+  assert.doesNotMatch(asset('float.js'),/initData|fetch\(|https?:\/\/|localStorage/);
+});
+
+test('deadline removes a direction without waiting for the next sample or the poll interval',async()=>{
+  const f=await fixture({pip:true}); f.reply();
+  await f.n.pinBtn.onclick();
+  const c=call(1,start);
+  // A fresh sample arrives near the end of this same signal, not a new one.
+  f.advance(4500);
+  f.reply({...frame(1,start+4500),call:c,history:[c],held_ms:4500});
+  assert.equal(f.n.signalStage.hidden,false);
+  f.advance(500);f.timeout(500);
+  assert.equal(f.n.signalStage.hidden,true);
+  assert.equal(f.n.lastFlag.textContent,'Past');
+  assert.equal(f.pop.document.body.children[1].textContent,'Analyzing…');
+  assert.equal(f.n.movementLine.d.startsWith('M1 '),true);
+});
+
+test('missing native exit events clear the floating badge and release the hidden session',async()=>{
+  for(const opts of [{pip:true},{video:true}]){
+    const f=await fixture(opts);f.reply();
+    await f.n.pinBtn.onclick();
+    f.doc.hidden=true;f.doc.fire('visibilitychange');
+    assert.ok(!f.sockets[0].closed);
+    if(opts.pip)f.pop.closed=true;
+    else f.doc.pictureInPictureElement=null;
+    f.tick();await flush();
+    assert.equal(f.n.pinMark.hidden,true);
+    assert.equal(f.n.pinBtn['aria-pressed'],'false');
+    assert.equal(f.sockets[0].closed,true);
+    if(opts.video)assert.equal(f.trackStopped(),true);
+  }
+});
+
+test('stable time ticks do not churn bars; a new sample reuses them, then stale data clears them',async()=>{
+  const f=await fixture();f.reply(frame(0));
+  const first=f.n.activityBars.children[0];
+  let changes=0;
+  const previous=f.n.lastBtn.setAttribute.bind(f.n.lastBtn);
+  f.n.lastBtn.setAttribute=(...args)=>{changes++;previous(...args);};
+  f.advance(200);f.tick();
+  assert.equal(changes,0);
+  f.advance(1400);
+  f.reply({...frame(0,start+1600),held_ms:1600});
+  assert.equal(f.n.activityBars.children[0],first);
+  f.advance(2450);f.timeout(2450);
+  assert.equal(f.n.activityBars.children.length,0);
+  assert.equal(f.n.outlook.textContent,'No data');
+});
+
+test('a native surface must stay open through the handoff before a floating badge appears', async()=>{
+  for(const opts of [{pip:true},{video:true}]){
+    const f=await fixture({...opts,manualHandoff:true});f.reply();
+    const pending=f.n.pinBtn.onclick();
+    await flush();
+    assert.equal(f.n.pinBtn.disabled,true);
+    assert.equal(f.n.pinMark.hidden,true);
+    assert.equal(f.n.pinBtn['aria-pressed'],'false');
+    assert.equal(f.n.floatLabel.textContent,'Opening…');
+    if(opts.pip)f.pop.close();
+    else await f.doc.exitPictureInPicture();
+    f.timeout(360);
+    await pending;
+    assert.equal(f.n.pinBtn.disabled,false);
+    assert.equal(f.n.pinMark.hidden,true);
+    assert.equal(f.n.pinSheet.open,true);
+    assert.match(f.n.floatHint.textContent,/Telegram/);
+    assert.equal(f.calls.length,1);
+  }
+});
+
+test('a hidden or detached document falls back to video, not a bogus system pin',async()=>{
+  for(const pip of ['hidden','detached']){
+    const f=await fixture({pip,video:true});
+    f.reply();
+    await f.n.pinBtn.onclick();
+    assert.equal(f.pop.closed,true);
+    assert.equal(f.n.pinMark.hidden,false);
+    assert.ok(f.doc.pictureInPictureElement);
+    assert.ok(f.paint.includes('↗ HIGHER'));
+    await f.n.pinBtn.onclick();
+    assert.equal(f.trackStopped(),true);
+  }
+});
+
+test('leaving during the native handoff cannot reopen a window or keep the feed running',async()=>{
+  const f=await fixture({pip:true,video:true,manualHandoff:true});f.reply();
+  const pending=f.n.pinBtn.onclick();
+  await flush();
+  f.win.fire('pagehide');f.timeout(360);
+  await pending;
+  assert.equal(f.n.pinMark.hidden,true);
+  assert.ok(f.pop.closed);
+  assert.equal(f.sockets.length,1);
+  assert.equal(f.sockets[0].closed,true);
+  assert.ok(!f.doc.pictureInPictureElement);
 });

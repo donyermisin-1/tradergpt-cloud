@@ -6,18 +6,21 @@ const $ = id => document.getElementById(id);
 const tabs = [...document.querySelectorAll('.tabs button')];
 const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const barKey = 'tradergpt.otc.pin.v1';
+const cardsKey = 'tradergpt.otc.largeCards.v1';
+const charts = createCharts($);
 const vibrationKey = 'tradergpt.otc.vibration.v1';
 let view = 'signals', dialog = null, selected = null, filter = 0, visibleRows = 12;
 let user = null, storage = false, watchUntil = 0, saving = '', version = 0;
 let rows = [], lastID = 0, rowKey = '', moveKey = '', currentID = 0;
 let blocked = false, pageActive = tg?.isActive !== false, away = false, offline = false;
 let barPinned = false, vibration = true, glow, toastTimer, lastAccountPoll = 0, loading = false;
-let watchServerTime = 0;
+let watchServerTime = 0, fullCalls = true, stageID = 0;
+let lastPaint = '', expiryTimer;
 
 if (tg) {
   try { tg.ready(); tg.expand(); } catch {}
-  try { tg.setHeaderColor('#0e0f11'); tg.setBackgroundColor('#0e0f11'); } catch {}
-  try { tg.setBottomBarColor('#151619'); } catch {}
+  try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#000000'); } catch {}
+  try { tg.setBottomBarColor('#000000'); } catch {}
 }
 
 function put(id, value) {
@@ -90,7 +93,9 @@ function deny(status) {
   user = null;
   rows = [];
   closeSheet();
-  if (floating.active()) floating.toggle();
+  hideSignal();
+  floating.close();
+  $('alertBtn').hidden = true;
   $('desk').hidden = $('tabs').hidden = $('topBar').hidden = true;
   $('brandBar').hidden = $('launch').hidden = false;
   $('refreshBtn').hidden = true;
@@ -101,14 +106,48 @@ function deny(status) {
     'Close this view and open Scan 5s again from the Telegram bot.');
 }
 
-function draw() {
+function hideSignal() {
+  if (!stageID) return;
+  stageID = 0;
+  $('signalStage').hidden = true;
+  document.body.classList.remove('showingCall');
+  setBackButton();
+}
+
+function showSignal(c) {
+  if (!fullCalls || dialog || view !== 'signals' || document.hidden || !pageActive || away) return;
+  stageID = c.issued_ms;
+  $('signalStage').dataset.tone = tone(c);
+  put('signalWord', sideName(c));
+  put('signalTime', span(c));
+  put('signalReason', c.reason);
+  $('signalCard').setAttribute('aria-label', sideName(c) + ', ' + span(c) + '. Return to scanner.');
+  $('signalStage').hidden = false;
+  document.body.classList.add('showingCall');
+  setBackButton();
+}
+
+// Input events paint immediately. Clock ticks only need to update the
+// interface if freshness, call, or control availability actually changed.
+function clockKey(snap) {
+  return [snap.phase, snap.call?.issued_ms, isWatching(snap.now),
+    user?.test_after * 1000 > snap.now, user?.pin_after * 1000 > snap.now,
+    floating.active()].join('/');
+}
+
+function draw(snap = client.snapshot()) {
+  clearTimeout(expiryTimer);
   if (!signedLaunch || blocked) return;
-  const snap = client.snapshot();
+  lastPaint = clockKey(snap);
+  // Don't rely on the background interval to remove a live direction.
+  const until = Math.min(snap.fresh_until_ms || Infinity, snap.call?.expires_ms || Infinity);
+  if (until > snap.now && Number.isFinite(until))
+    expiryTimer = setTimeout(pulse, Math.ceil(until - snap.now));
   const c = snap.call;
   const live = ['signal','scanning','warming'].includes(snap.phase);
-  const status = ({idle:'Paused', connecting:'Connecting', warming:'Warming up', scanning:'Live',
+  const status = ({idle:'Paused', connecting:'Connecting', warming:'Starting', scanning:'Live',
     signal:'Live', delayed:'Delayed', limited:'Feed limit', blocked:'Feed locked', offline:'Offline'})[snap.phase] || 'Checking';
-  const title = c ? sideName(c) : live ? 'Scanning' :
+  const title = c ? sideName(c) : live ? 'Analyzing…' :
     snap.phase === 'connecting' ? 'Starting' : snap.phase === 'idle' ? 'Paused' : 'No data';
   const accent = c ? tone(c) : live || snap.phase === 'connecting' ? 'wait' : 'muted';
   const reason = snap.reason || (snap.phase === 'idle' ? 'Return to resume scanning.' :
@@ -119,6 +158,7 @@ function draw() {
   $('statusPill').classList.toggle('ok', live);
   $('statusPill').classList.toggle('offline', !live && snap.phase !== 'connecting');
   put('status', status);
+  $('refreshBtn').classList.toggle('busy',snap.phase === 'connecting');
   put('context', c ? '5-second signal' : live ? 'Next 5 seconds' : status);
   put('outlook', title);
   put('reason', reason);
@@ -127,13 +167,17 @@ function draw() {
   put('topSide', c ? label(c) : title);
   put('topLabel', c ? 'Ends · UTC' : status);
   put('topTime', c ? clock(c.expires_ms) : live ? clock(snap.sample_ms) : '—');
+  if (stageID && (stageID !== c?.issued_ms || document.hidden || !pageActive || dialog || view !== 'signals')) hideSignal();
   if (c && c.issued_ms !== currentID) {
+    showSignal(c);
     currentID = c.issued_ms;
     $('hero').classList.add('fresh');
     clearTimeout(glow);
     glow = setTimeout(() => $('hero').classList.remove('fresh'), 1100);
     if (snap.now - c.issued_ms < 1700) haptic();
   }
+  const trace = live ? snap.trace || [] : [];
+  charts(trace);
   const moves = live ? snap.moves || [] : [];
   const key = moves.join(',') + ':' + snap.phase;
   if (moveKey !== key) {
@@ -147,14 +191,16 @@ function draw() {
     $('moves').setAttribute('aria-label', names.length ? names.join(', ') : 'No recent moves');
     $('moves').replaceChildren(...(els.length ? els : [make('small', live ? 'Reading fresh samples…' : 'No current movement')]));
   }
-  put('sampleInfo', live ? (moves.length ? moves.length + ' recent intervals' : 'Collecting prices') : status);
+  put('sampleInfo', live ? (trace.length > 1 ? trace.length + ' samples' : 'Collecting') : status);
   const last = rows[0];
   const lastIsLive = current(last, snap);
   $('lastBtn').disabled = !last;
   $('lastBtn').dataset.tone = lastIsLive ? tone(last) : 'muted';
   $('lastBtn').classList.toggle('active', lastIsLive);
-  put('lastSide', last ? label(last) : 'No signal yet');
-  put('lastTime', last ? span(last) : 'The next call will stay here.');
+  put('lastSide', last ? label(last) : 'None yet');
+  put('lastTime', last ? clock(last.issued_ms) + ' UTC' : '');
+  $('lastBtn').setAttribute('aria-label',last ? 'Review ' + label(last) + ' · ' + span(last) +
+    (lastIsLive ? ' · Live' : ' · Past signal') : 'No signal yet');
   feedback('lastFlag', last ? lastIsLive ? 'Live' : 'Past' : '');
   if (dialog === 'detailSheet' && selected) {
     const active = current(selected, snap);
@@ -207,7 +253,8 @@ function setFilter(n) {
 function review(c) {
   if (!c) return;
   selected = c;
-  put('detailSide',label(c));
+  $('review').dataset.side = tone(c);
+  put('detailSide',sideName(c));
   put('detailReason',c.reason);
   put('detailStart',date(c.issued_ms) + ' · ' + clock(c.issued_ms) + ' UTC');
   put('detailEnd',clock(c.expires_ms) + ' UTC');
@@ -235,8 +282,8 @@ function drawUser(now) {
     !storage ? 'Connecting to saved settings…' : 'Off · Your scanner works without banners.');
   put('watchBtn',saving === 'watch' ? 'Updating…' : watching ? 'Stop banners' : 'Start banners · 5 min');
   $('alertBtn').classList.toggle('on', watching);
-  $('pinMark').hidden = !(barPinned || floating.active() || pinned);
-  put('pinStatus',floating.active() ? 'Floating' : barPinned ? 'Bar on' : pinned ? 'Chat on' : 'Off');
+  $('displayBtn').classList.toggle('pinned',barPinned || pinned);
+  floatOptions();
   put('sessionName',user?.name ? user.name + ' · Telegram' : 'Telegram Mini App');
 }
 
@@ -313,7 +360,7 @@ async function action(kind, fields = {}) {
 function setBackButton() {
   if (!signedLaunch) return;
   try {
-    if (dialog || view !== 'signals') tg.BackButton.show();
+    if (dialog || stageID || view !== 'signals') tg.BackButton.show();
     else tg.BackButton.hide();
   } catch {}
 }
@@ -321,6 +368,7 @@ function setBackButton() {
 function navigate(name) {
   const index = tabs.findIndex(el => el.dataset.view === name);
   if (index < 0) return;
+  hideSignal();
   view = name;
   tabs.forEach((el,i) => {
     if (i === index) el.setAttribute('aria-current','page');
@@ -349,13 +397,36 @@ function floatOptions() {
   const opts = floating.options();
   put('floatHint', opts.help);
   $('floatBtn').hidden = !opts.supported && !opts.active;
-  $('floatBtn').disabled = opts.starting;
-  put('floatBtn',opts.active ? 'Close floating signal' : 'Open floating signal');
+  $('pinBtn').disabled = $('floatBtn').disabled = opts.starting;
+  put('floatBtn',opts.active ? 'Close floating signal' : opts.starting ? 'Opening…' :
+    opts.retry ? 'Try picture-in-picture again' : 'Open floating signal');
+  put('floatLabel',opts.active ? 'Close floating signal' : opts.starting ? 'Opening…' :
+    opts.supported ? 'Always on Top' : 'Always on Top options');
+  $('pinBtn').setAttribute('aria-pressed', String(opts.active));
+  $('pinBtn').setAttribute('aria-haspopup', opts.supported || opts.active ? 'false' : 'dialog');
+  $('pinMark').hidden = !opts.active;
+  put('pinStatus',opts.active ? 'Floating' : opts.retry ? 'Not open' : opts.supported ? 'Off' : 'Unavailable');
   $('pinBanners').classList.toggle('gold',!opts.supported);
   $('pinBanners').classList.toggle('secondary',opts.supported);
 }
 
+async function toggleFloat() {
+  if (!signedLaunch || blocked || floating.busy()) return;
+  if (!floating.options().supported && !floating.active()) {
+    showSheet('pinSheet');
+    return;
+  }
+  const closing = floating.active();
+  await floating.toggle();
+  if (blocked || away) return;
+  floatOptions();
+  if (floating.active()) {
+    if (dialog === 'pinSheet') closeSheet();
+  } else if (!closing && !dialog) showSheet('pinSheet');
+}
+
 function showSheet(id) {
+  hideSignal();
   if (dialog) closeSheet();
   if (id === 'pinSheet') {
     feedback('pinFeedback','');
@@ -382,8 +453,8 @@ function closeSheet() {
 }
 
 function onScreen() {
-  return !!signedLaunch && !blocked && !offline &&
-    (floating.active() || (!away && pageActive && !document.hidden));
+  return !!signedLaunch && !blocked && !offline && !away &&
+    (floating.busy() || floating.active() || (pageActive && !document.hidden));
 }
 
 function presence() {
@@ -395,15 +466,22 @@ function presence() {
 }
 
 function pulse() {
+  if (!signedLaunch || blocked) return;
+  // Some hosts dismiss PiP without sending a final pagehide/leave event.
+  if (!$('pinMark').hidden && !floating.active()) {
+    floating.close();
+    return;
+  }
   if (!onScreen()) return;
-  draw();
+  const snap = client.snapshot();
+  if (clockKey(snap) !== lastPaint) draw(snap);
   const t = Date.now();
   if (t < lastAccountPoll || t - lastAccountPoll > (storage ? 60000 : 12000)) account();
 }
 
 tabs.forEach(el => { el.onclick = () => navigate(el.dataset.view); });
 document.querySelectorAll('dialog .close').forEach(el => { el.onclick = closeSheet; });
-for (const id of ['pinSheet','alertSheet','detailSheet']) {
+for (const id of ['pinSheet','alertSheet','detailSheet','infoSheet']) {
   $(id).addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });
   $(id).onclick = e => {
     if (e.target === $(id) && e.clientY < $(id).getBoundingClientRect().top) closeSheet();
@@ -421,18 +499,34 @@ $('allFilter').onclick = () => setFilter(0);
 $('upFilter').onclick = () => setFilter(1);
 $('downFilter').onclick = () => setFilter(-1);
 $('moreBtn').onclick = () => { visibleRows += 12; draw(); };
-$('pinBtn').onclick = $('pinSettings').onclick = () => showSheet('pinSheet');
+$('signalCard').onclick = hideSignal;
+for (const id of ['chartInfo','momentumCard','trendCard','alignmentCard','activityCard']) {
+  $(id).onclick = () => showSheet('infoSheet');
+}
+$('displayBtn').onclick = $('pinSettings').onclick = () => showSheet('pinSheet');
+for (const id of ['pinBtn','floatBtn']) {
+  $(id).addEventListener('pointerdown', () => {
+    if (signedLaunch && !blocked) floating.prepare();
+  });
+  $(id).onclick = toggleFloat;
+}
 $('alertBtn').onclick = $('alertSettings').onclick = $('pinBanners').onclick = () => showSheet('alertSheet');
 $('barToggle').onchange = () => setBar($('barToggle').checked);
 $('chatToggle').onchange = () => action('pin',{enabled:$('chatToggle').checked});
 $('testBtn').onclick = () => action('test');
 $('watchBtn').onclick = () => action('watch',{enabled:!isWatching(client.snapshot().now)});
-$('topJump').onclick = () => navigate('signals');
+$('topJump').onclick = () => {
+  const active = client.snapshot().call;
+  if (view !== 'signals') navigate('signals');
+  else if (active) review(active);
+  else if (rows.length) review(rows[0]);
+  else navigate('signals');
+};
 $('topClose').onclick = () => setBar(false);
-$('floatBtn').onclick = async () => {
-  await floating.toggle();
-  floatOptions();
-  if (floating.active()) closeSheet();
+$('fullCalls').onchange = () => {
+  fullCalls = $('fullCalls').checked;
+  if (!fullCalls) hideSignal();
+  try { window.localStorage.setItem(cardsKey,fullCalls ? '1' : '0'); } catch {}
 };
 $('vibrate').onchange = () => {
   vibration = $('vibrate').checked;
@@ -444,22 +538,26 @@ if (!signedLaunch) {
   $('refreshBtn').hidden = true;
   put('status','Telegram');
 } else {
-  $('desk').hidden = $('tabs').hidden = false;
+  $('desk').hidden = $('tabs').hidden = $('alertBtn').hidden = false;
   try {
+    fullCalls = window.localStorage.getItem(cardsKey) !== '0';
     vibration = window.localStorage.getItem(vibrationKey) !== '0';
     barPinned = window.localStorage.getItem(barKey) === '1';
   } catch {}
   $('vibrate').checked = vibration;
+  $('fullCalls').checked = fullCalls;
   setBar(barPinned,false);
   document.addEventListener('visibilitychange',presence);
   window.addEventListener('pageshow', () => { away = false; presence(); });
-  window.addEventListener('pagehide', () => { away = true; presence(); });
+  window.addEventListener('pagehide', () => { away = true; presence(); floating.close(); });
+  document.addEventListener('freeze', () => { away = true; presence(); floating.close(); });
+  document.addEventListener('resume', () => { away = false; presence(); });
   window.addEventListener('online', () => { offline = false; presence(); });
   window.addEventListener('offline', () => { offline = true; presence(); });
   try {
     tg.onEvent('activated', () => { pageActive = true; presence(); });
     tg.onEvent('deactivated', () => { pageActive = false; presence(); });
-    tg.BackButton.onClick(() => dialog ? closeSheet() : navigate('signals'));
+    tg.BackButton.onClick(() => dialog ? closeSheet() : stageID ? hideSignal() : navigate('signals'));
   } catch {}
   setInterval(pulse,150);
   presence();
