@@ -37,7 +37,7 @@ function frame(side=1,ms=start) {
 }
 
 async function fixture({guest=false, reduced=false, pip=false, video=false, stored=false,
-  failure=0,http=false,storage=true,embed=false,gesture=true,webkit=false,manualHandoff=false}={}) {
+  failure=0,http=false,storage=true,embed=false,gesture=true,webkit=false,manualHandoff=false,platform='web'}={}) {
   let ms=start,mono=0,nowTimer=0,latest=frame(),trackStopped=false;
   const sockets=[],calls=[],timers=new Map(),intervals=[],saved=new Map(),haptic=[],events={},paint=[];
   if(stored) saved.set('tradergpt.otc.pin.v1','1');
@@ -51,12 +51,14 @@ async function fixture({guest=false, reduced=false, pip=false, video=false, stor
     getElementById(id){assert.ok(nodes[id],id);return nodes[id];}};
   const win={...el('window'),isSecureContext:true,matchMedia:()=>({matches:reduced}),
     scrollTo(){},localStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)}};
+  const ink=[];
   const pop={...el('popup'),document:{head:el('head'),body:el('body'),createElement:el},
     setInterval(fn){this.tick=fn;return 2;},clearInterval(){},
     close(){this.closed=true;this.fire('pagehide');}};
   win.navigator={userActivation:{isActive:gesture}};
   if(embed)win.top={};
-  if(pip)win.documentPictureInPicture={async requestWindow(){
+  if(pip)win.documentPictureInPicture={requests:0,async requestWindow(){
+    this.requests++;
     if(pip==='blocked')throw Error('denied');
     if(pip==='hang')return new Promise(resolve=>{win.finish=()=>resolve(pop);});
     if(pip==='closed')pop.closed=true;
@@ -79,13 +81,13 @@ async function fixture({guest=false, reduced=false, pip=false, video=false, stor
         doc.pictureInPictureElement=x;
       },webkitSetPresentationMode(mode){x.webkitPresentationMode=mode;x.fire('webkitpresentationmodechanged');}});
       if(name==='canvas')Object.assign(x,{captureStream:()=>({getTracks:()=>[{stop(){trackStopped=true;}}]}),
-        getContext(){return {fillRect(){},fillText(s){paint.push(s);}};}});
+        getContext(){return {fillRect(){},fillText(s,x,y){paint.push(s);ink.push({s,x,y});}};}});
       return x;
     };
     doc.exitPictureInPicture=async()=>{
       const v=doc.pictureInPictureElement;doc.pictureInPictureElement=null;v.fire('leavepictureinpicture');};
   }
-  if(!guest)win.Telegram={WebApp:{initData:signed,isActive:true,ready(){},expand(){},
+  if(!guest)win.Telegram={WebApp:{platform,initData:signed,isActive:true,ready(){},expand(){},
     BackButton:{show(){},hide(){},onClick(fn){events.back=fn;}},onEvent(k,fn){events[k]=fn;},
     HapticFeedback:{notificationOccurred(k){haptic.push(k);}}}};
   if(!http)win.WebSocket=class {
@@ -116,7 +118,7 @@ async function fixture({guest=false, reduced=false, pip=false, video=false, stor
     }});
   runInContext(js,ctx);
   await flush();
-  const out={ctx,n:nodes,tabs,win,doc,pop,haptic,events,sockets,saved,calls,paint,
+  const out={ctx,n:nodes,tabs,win,doc,pop,haptic,events,sockets,saved,calls,paint,ink,
     advance(t){ms+=t;mono+=t;},wallJump(t){ms+=t;},tick(){intervals[0]?.();},
     open(){sockets.at(-1).onopen();},
     reply(data=latest){sockets.at(-1).reply(data);},
@@ -651,4 +653,54 @@ test('leaving during the native handoff cannot reopen a window or keep the feed 
   assert.equal(f.sockets.length,1);
   assert.equal(f.sockets[0].closed,true);
   assert.ok(!f.doc.pictureInPictureElement);
+});
+
+test('Telegram Desktop goes straight to native video and keeps text below the origin bar',async()=>{
+  const f=await fixture({platform:'tdesktop',pip:'hidden',video:true,gesture:false});
+  const n=f.n;
+  f.reply(frame(1));
+  n.pinBtn.fire('pointerdown');
+  await n.pinBtn.onclick();
+  assert.equal(f.win.documentPictureInPicture.requests,0);
+  assert.ok(f.doc.pictureInPictureElement);
+  assert.equal(n.pinBtn['aria-pressed'],'true');
+  assert.equal(n.pinSheet.hidden || !n.pinSheet.open,true);
+  assert.ok(f.paint.includes('↗ HIGHER'));
+  assert.ok(f.paint.includes('DEMO'));
+  assert.ok(f.ink.every(p=>p.y>100 && p.y<=340));
+  f.doc.hidden=true;
+  f.events.deactivated();
+  f.advance(2500);
+  f.tick();
+  assert.ok(f.paint.at(-1).startsWith('Past: ↗ HIGHER'));
+  assert.equal(f.sockets[0].closed,undefined);
+  f.reply({...frame(null,start+2500),held_ms:1650});
+  f.advance(1500);
+  f.reply({...frame(null,start+4000),held_ms:1470});
+  f.advance(1500);
+  f.reply({...frame(-1,start+5500),held_ms:1470});
+  assert.equal(f.paint.slice(-2)[0],'↘ LOWER');
+  assert.equal(f.calls.some(r=>r.path!=='/api/me'),false);
+  await n.pinBtn.onclick();
+  assert.equal(f.sockets[0].closed,true);
+  assert.equal(f.trackStopped(),true);
+  assert.equal(n.pinMark.hidden,true);
+});
+
+test('Telegram Desktop keeps a document option if native video is missing or declined',async()=>{
+  for(const video of [false,'blocked']){
+    const f=await fixture({platform:'tdesktop',video,pip:true});
+    f.reply(frame(null));
+    await f.n.pinBtn.onclick();
+    if(video){
+      assert.equal(f.n.pinSheet.open,true);
+      assert.equal(f.n.pinBtn['aria-pressed'],'false');
+      await f.n.floatBtn.onclick();
+    }
+    assert.equal(f.win.documentPictureInPicture.requests,1);
+    assert.equal(f.n.pinBtn['aria-pressed'],'true');
+    assert.equal(f.pop.document.body.children[1].textContent,'Analyzing…');
+    await f.n.pinBtn.onclick();
+    assert.ok(f.pop.closed);
+  }
 });

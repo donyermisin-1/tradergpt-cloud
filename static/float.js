@@ -2,10 +2,13 @@
 
 // The only surfaces are Telegram's webview and its native PiP APIs.
 // No external viewer, popup link, screen capture, account data, or broker page.
-function createFloat({change, tick}) {
+function createFloat({change, tick, desktop = false}) {
   let win, card, video, canvas, stream, latest, preparation, discardTimer;
   let frame = '', error = '', viewingLast = false, starting = false;
-  let preferVideo = false, retry = false, attempt = 0;
+  // Telegram Desktop on Windows exposes document PiP but closes it
+  // immediately, consuming the click. Use the verified video path first.
+  // Keep document PiP as a retry option, or if video is unavailable.
+  let preferVideo = desktop, retry = false, attempt = 0;
   const colors = {up:'#62ebac', down:'#ff746a', wait:'#f2c57f', muted:'#c3bdb4'};
   const docOK = () => window.isSecureContext && (!window.top || window.top === window) &&
     typeof window.documentPictureInPicture?.requestWindow === 'function';
@@ -25,7 +28,7 @@ function createFloat({change, tick}) {
     const supported = !!(docOK() || videoOK());
     const help = active() ? win ?
       'The floating window is open. Tap Last call there to see it again.' :
-      'The floating window is open. Keep this Mini App open for live updates.' :
+      'Keep this Mini App open. When there’s no live call, the previous one is labeled Past.' :
       error || (supported ? 'Show the live signal above other apps. Keep this Mini App open while you use it.' : unavailable);
     return {supported, help, active:active(), starting, retry};
   }
@@ -45,23 +48,33 @@ function createFloat({change, tick}) {
     if (frame === key) return;
     frame = key;
     const pen = canvas.getContext('2d');
-    pen.fillStyle = '#090705';
+    pen.fillStyle = '#000000';
     pen.fillRect(0, 0, 720, 360);
-    pen.fillStyle = '#e9ae55';
+    const accent = colors[info.tone];
+    // The WebView2 origin strip covers the top ~36 CSS pixels in a
+    // default-size window. Keep all information clear of that strip.
+    const top = desktop ? 113 : 68;
+    pen.fillStyle = '#eabb73';
     pen.fillRect(0, 0, 720, 4);
     pen.fillStyle = '#ffe6bc';
-    pen.font = '600 32px Inter, "Segoe UI", sans-serif';
-    pen.fillText('EUR/USD OTC  ·  5s', 36, 62);
-    pen.fillStyle = colors[info.tone];
-    pen.font = '800 100px Inter, "Segoe UI", sans-serif';
-    pen.fillText(info.side, 30, previous ? 178 : 202, 657);
+    pen.font = '650 32px Inter, "Segoe UI", sans-serif';
+    pen.fillText('EUR/USD OTC  ·  5s', 36, top);
+    pen.fillStyle = '#d2c2aa';
+    pen.font = '700 26px Inter, "Segoe UI", sans-serif';
+    pen.fillText('DEMO', 600, top, 88);
+    pen.fillStyle = accent;
+    pen.shadowColor = accent + '65';
+    pen.shadowBlur = 27;
+    pen.font = '850 100px Inter, "Segoe UI", sans-serif';
+    pen.fillText(info.side, 30, desktop ? 216 : previous ? 178 : 202, 657);
+    pen.shadowBlur = 0;
     pen.fillStyle = '#fff3dc';
-    pen.font = '550 34px Inter, "Segoe UI", sans-serif';
-    pen.fillText(info.time, 36, previous ? 246 : 294, 650);
+    pen.font = '600 36px Inter, "Segoe UI", sans-serif';
+    pen.fillText(info.time, 36, previous ? (desktop ? 273 : 246) : 297, 652);
     if (previous) {
-      pen.fillStyle = '#b7aea1';
+      pen.fillStyle = '#cec3b3';
       pen.font = '500 29px Inter, "Segoe UI", sans-serif';
-      pen.fillText(previous, 36, 318, 650);
+      pen.fillText(previous, 36, 328, 650);
     }
     stream?.getVideoTracks?.()[0]?.requestFrame?.();
   }
@@ -242,7 +255,7 @@ function createFloat({change, tick}) {
     error = '';
     let id = ++attempt;
     try {
-      if (docOK() && !preferVideo) {
+      if (docOK() && !(preferVideo && videoOK())) {
         try {
           await bounded(openDoc(id));
           if (id !== attempt) return;
@@ -267,6 +280,7 @@ function createFloat({change, tick}) {
       if (!videoOK()) throw Error('Unavailable');
       await bounded(openVideo(id));
       await confirm(id, inVideo);
+      preferVideo = true;
     } catch {
       if (id !== attempt) return;
       closeDoc();

@@ -61,7 +61,11 @@ function label(c) { return (c.side === 1 ? '↗ ' : '↘ ') + sideName(c); }
 function current(c, snap) { return !!c && c.issued_ms === snap.call?.issued_ms && c.side === snap.call.side; }
 function isWatching(now) { return watchUntil > now; }
 
-const floating = createFloat({change: () => { floatOptions(); presence(); }, tick: pulse});
+const floating = createFloat({
+  desktop:tg?.platform === 'tdesktop',
+  change:() => { floatOptions(); presence(); },
+  tick:pulse
+});
 const client = createLiveClient(signedLaunch, onUpdate, deny);
 
 function onUpdate(data) {
