@@ -1,18 +1,20 @@
-"""Render runtime. Automatic EUR/USD OTC analysis, plus Telegram notifications."""
+"""Render runtime: private Telegram controls for the on-demand 5s scanner."""
 from __future__ import annotations
 
 import asyncio
 import hmac
 import json
 import logging
+import math
 import re
 import time
 from urllib.parse import parse_qsl
 
 import httpx
 
-from activity import (PENDING_TIMEOUT, PIN_INTERVAL, TEST_INTERVAL, account, card_text, current,
-                      detach_card, history_text, preserve_last, record, set_subscription, summary)
+from activity import (PENDING_TIMEOUT, PIN_INTERVAL, TEST_INTERVAL, account, card_text,
+                      detach_card, history_text, set_subscription, signal_text)
+from live import BANNER_GAP, Live
 from deployment import PUBLIC_URL
 import market
 from vault import Vault, derive, StorageError
@@ -22,45 +24,45 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 COMMANDS = {
-    "start": "Start or resume EUR/USD OTC alerts",
-    "signals": "Latest 30-minute check",
-    "history": "Recent signals and expiry times",
-    "test": "Send a clearly labeled test notification",
-    "pin": "Pin an updating card in this chat",
-    "unpin": "Stop and unpin the bot’s card",
-    "app": "Open TraderGPT",
-    "settings": "Notification preferences",
-    "stats": "Checks and deliveries",
-    "account": "Subscription status",
-    "stop": "Pause alerts",
-    "menu": "Open the menu",
+    "start": "Open the EUR/USD OTC 5s scanner",
+    "signals": "Current or most recent 5s call",
+    "history": "Recent 5s signals with UTC timestamps",
+    "watch": "5 min of Telegram alerts while you switch apps",
+    "quiet": "Stop signal banners",
+    "pin": "Pin one updating card in this chat",
+    "unpin": "Remove the pinned card",
+    "app": "Open the live scanner",
+    "test": "Send one test notification",
+    "settings": "Banner and pin settings",
+    "stats": "Scanner activity",
+    "stop": "Stop banners and unpin the chat card",
     "help": "How it works",
     "privacy": "Privacy policy",
     "terms": "Terms of service",
-    "delete": "Delete your subscription"
+    "delete": "Delete your saved settings"
 }
-HELP = ("EUR/USD OTC only · Pocket Option\n"
-        "Render checks completed 30-minute candles twice an hour. No laptop or extension needed. "
-        "Only aligned trend, momentum and candle direction generate alerts. WAIT means no alert. "
-        "This is an experimental rule, not a prediction guarantee. It never places trades.\n\n"
+HELP = ("EUR/USD OTC only · Pocket Option · 5 seconds\n"
+        "Open the scanner to start. Render analyzes fresh prices continuously while you’re using it. "
+        "Each HIGHER or LOWER call lasts five seconds from its issue time. "
+        "Mixed or missing prices give no call. No broker login, extra software or order placement.\n\n"
+        "Always on Top uses picture-in-picture if your Telegram client supports it. "
+        "Otherwise use the pinned bar, /pin or temporary Telegram banners. "
+        "Notifications can arrive late; check the end time. Experimental, not a verified prediction.\n\n"
         + "\n".join(f"/{cmd} — {desc}" for cmd, desc in COMMANDS.items()))
 
 
 def app_button():
-    return {"text": "Open TraderGPT", "web_app": {"url": PUBLIC_URL + "/app"}}
+    return {"text": "Open 5s scanner", "web_app": {"url": PUBLIC_URL + "/app"}}
 
 
-def menu(enabled):
+def menu(watching=False):
+    watch = {"text": "Stop banners" if watching else "Start banners · 5 min",
+             "callback_data": "menu:quiet" if watching else "menu:watch"}
     return {"inline_keyboard": [
         [app_button()],
-        [{"text": "Latest check", "callback_data": "menu:signals"},
+        [{"text": "Latest call", "callback_data": "menu:signals"},
          {"text": "History", "callback_data": "menu:history"}],
-        [{"text": "Test alert", "callback_data": "menu:test"},
-         {"text": "Pause alerts" if enabled else "Enable alerts",
-          "callback_data": "menu:stop" if enabled else "menu:start"}],
-        [{"text": "Stats", "callback_data": "menu:stats"},
-         {"text": "My account", "callback_data": "menu:account"},
-         {"text": "Help", "callback_data": "menu:help"}]
+        [watch, {"text": "Help", "callback_data": "menu:help"}]
     ]}
 
 
@@ -122,7 +124,7 @@ TEST_NOTICES = {
 
 
 class Bot:
-    def __init__(self, token, client, allowed=frozenset(), api_key="", clock=time.time):
+    def __init__(self, token, client, allowed=frozenset(), api_key="", clock=time.time, *, stream=False):
         self.client, self.token, self.clock = client, token, clock
         self.api_key, self.allowed = api_key, allowed
         self.vault = Vault(token, client)
@@ -135,7 +137,13 @@ class Bot:
         self.menu_ok = False
         self.username = None
         self.boot = int(clock())
-        self._scan_lock = asyncio.Lock()
+        self.feed = market.Feed(client, api_key, stream, clock)
+        self.live = Live(self.feed, clock, self.dispatch, self.save_limit)
+        self._last_banner = {}
+        self._pin_time = {}
+        self._pin_text = {}
+        self._cooldown = {}
+        self._deliver_lock = asyncio.Lock()
         self._setup_lock = asyncio.Lock()
 
     def permits(self, chat):
@@ -155,7 +163,7 @@ class Bot:
                 return {"ok": False, "code": 400, "unchanged": True}
             if r.status_code == 429 and isinstance(obj, dict):
                 delay = (obj.get("parameters") or {}).get("retry_after")
-                if type(delay) is int and 0 < delay <= 30:
+                if type(delay) is int and 0 < delay <= 86400:
                     return {"ok": False, "code": 429, "retry_after": delay}
             return {"ok": False, "code": r.status_code}
         except (httpx.HTTPError, ValueError):
@@ -177,7 +185,7 @@ class Bot:
             if re.fullmatch("[A-Za-z0-9_]{5,32}", username):
                 self.username = username
             button = await self.telegram("setChatMenuButton", menu_button={
-                "type": "web_app", "text": "Open App", "web_app": {"url": PUBLIC_URL + "/app"}})
+                "type": "web_app", "text": "Scan 5s", "web_app": {"url": PUBLIC_URL + "/app"}})
             commands = await self.telegram("setMyCommands", commands=[
                 {"command": name, "description": desc} for name, desc in COMMANDS.items()])
             self.menu_ok = bool(button.get("ok") and commands.get("ok"))
@@ -185,9 +193,11 @@ class Bot:
     async def bootstrap(self):
         async def load():
             try:
-                await self.vault.read()
+                s = await self.vault.read()
+                self.feed.blocked |= s["auth_block"] == self.feed_identity
+                self.feed.retry_at = max(self.feed.retry_at, s["paused_until"])
             except StorageError:
-                pass  # First-ever deployment must pair before the first scan.
+                pass  # Private settings are optional for the live view.
         await asyncio.gather(load(), self.setup())
         for delay in (12, 40, 90):
             if self.webhook_ok and self.menu_ok and self.vault.ready:
@@ -230,6 +240,7 @@ class Bot:
 
     async def set_pin(self, chat, enabled):
         if not enabled:
+            self._pin_text.pop(chat, None)
             mid = await self.vault.change(lambda s: detach_card(s["users"].get(chat, {})))
             if not await self.remove_pin(chat, mid):
                 return False, "Updates stopped. If the card is still pinned, unpin it in Telegram."
@@ -258,7 +269,7 @@ class Bot:
         # A timed-out pin can resume with its own saved message ID, never a third-party message.
         mid = self.vault.state["users"][chat].get("pin_id")
         resuming = bool(mid)
-        text = card_text(self.vault.state, self.clock())
+        text = self.card(chat)
         if not mid:
             reply = await self.telegram("sendMessage", chat_id=chat, text=text,
                                         disable_notification=True, reply_markup=app_markup())
@@ -307,32 +318,40 @@ class Bot:
             return False, "Pin request cancelled."
         if not pinned:
             return False, "Telegram didn’t confirm the pin. Use the in-app pin instead."
-        if resuming or card_text(self.vault.state, self.clock()) != text:
+        if resuming or self.card(chat) != text:
             await self.refresh_pins(only=chat)
-        return True, "Chat card pinned. It updates after each check."
+        self._pin_text[chat] = self.card(chat)
+        return True, "Chat card pinned. It updates while your scanner is active."
 
-    async def refresh_pins(self, only=None):
-        """Edit only bot-created, explicitly requested private chat cards, including on WAIT."""
+    async def refresh_pins(self, only=None, targets=None):
+        """Edit only bot-created, explicitly requested private chat cards, only for the requested sessions."""
         changes = {}
-        for chat in list(self.vault.state["users"]):
+        for chat in list(self.vault.state["users"] if targets is None else targets):
             user = self.vault.state["users"].get(chat, {})
             mid = user.get("pin_id")
             if (not mid or user.get("pin_pending") or not self.permits(chat)
                     or (only is not None and only != chat)):
                 continue
+            if self._cooldown.get(chat, 0) > self.clock():
+                continue
+
             async def update_card():
                 return await self.telegram("editMessageText", chat_id=chat, message_id=mid,
-                                           text=card_text(self.vault.state, self.clock()),
+                                           text=self.card(chat),
                                            reply_markup=app_markup())
 
             reply = await update_card()
             delay = reply.get("retry_after")
-            if delay and delay <= 5:
+            if delay:
+                self._cooldown[chat] = self.clock() + delay
+            if delay and delay <= 5 and only is not None:
                 await asyncio.sleep(delay)
                 state = await self.vault.read(force=True)
                 if state["users"].get(chat, {}).get("pin_id") != mid:
                     continue
                 reply = await update_card()
+            if reply.get("code") == 403:
+                self.live.watch(chat, False)
             if reply.get("ok") or reply.get("unchanged"):
                 status = "active"
             elif reply.get("code") == 400:
@@ -354,6 +373,91 @@ class Bot:
         if changes:
             await self.vault.change(finish)
 
+    def card(self, chat):
+        return card_text(self.live.snapshot(chat), active=chat in self.live.active())
+
+    async def save_limit(self):
+        def update(s):
+            s["auth_block"] = self.feed_identity if self.feed.blocked else None
+            s["paused_until"] = math.ceil(self.feed.retry_at)
+        if self.vault.configured:
+            await self.vault.change(update)
+
+    async def set_watch(self, chat, enabled):
+        if not enabled:
+            self.live.watch(chat, False)
+            return True, "Signal banners stopped. The open Mini App still scans."
+        await self.vault.change(lambda s: set_subscription(s, chat, True, self.clock()))
+        self.live.watch(chat, True)
+        return True, ("Telegram banners on for 5 min. At most one every 15 seconds. "
+                      "Check expiry; delivery can lag. /quiet stops them.")
+
+    async def _banner(self, chat):
+        """New session opt-in only. Never broadcast to legacy subscribers or other viewers."""
+        now = self.clock()
+        call = self.live.window.view(int(now * 1000))["call"]
+        user = self.vault.state["users"].get(chat)
+        if (not call or not self.live.watch_until(chat) or not self.permits(chat)
+                or not user or not user["enabled"] or call["expires_ms"] - now * 1000 < 3250
+                or self._last_banner.get(chat, 0) + BANNER_GAP > now
+                or self._cooldown.get(chat, 0) > now):
+            return False
+        self._last_banner[chat] = now
+        reply = await self.telegram("sendMessage", chat_id=chat, text=signal_text(call),
+                                    reply_markup={"inline_keyboard": [[app_button()],
+                                        [{"text": "Stop banners", "callback_data": "menu:quiet"}]]})
+        status = outcome(reply)
+        if reply.get("code") == 429:
+            self._cooldown[chat] = self.clock() + reply.get("retry_after", 30)
+        if status == "blocked":
+            self.live.watch(chat, False)
+
+        def finish(s):
+            target = s["users"].get(chat)
+            if not target:
+                return
+            target["delivery"] = {"at": int(now), "status": status,
+                                  "slot": call["issued_ms"] // 1000}
+            accepted = status == "accepted"
+            s["sent" if accepted else "failed"] += 1
+            if accepted:
+                target["received"] += 1
+            elif status == "blocked":
+                blocked(target)
+        await self.vault.change(finish)
+        return True
+
+    async def dispatch(self, active, left):
+        # Slow Telegram or storage calls are never awaited by the sampling loop.
+        async with self._deliver_lock:
+            now = self.clock()
+            for cache in (self._last_banner, self._cooldown, self._pin_time):
+                for key, value in list(cache.items()):
+                    if value + 360 < now:
+                        del cache[key]
+            targets = set()
+            for chat in active | left:
+                user = self.vault.state["users"].get(chat)
+                if not user or not self.permits(chat):
+                    continue
+                if chat in active and self.live.watch_until(chat):
+                    if await self._banner(chat):
+                        # Avoid two Telegram operations in the same second.
+                        self._pin_time[chat] = self.clock()
+                if user.get("pin_id") and not user.get("pin_pending"):
+                    targets.add(chat)
+            for chat in targets:
+                gap = self._pin_time.get(chat, 0) + 1.1 - self.clock()
+                if gap > 0:
+                    await asyncio.sleep(gap)
+                text = self.card(chat)
+                if self._pin_text.get(chat) == text:
+                    continue
+                self._pin_time[chat] = self.clock()
+                await self.refresh_pins(targets={chat})
+                if self._cooldown.get(chat, 0) <= self.clock():
+                    self._pin_text[chat] = text
+
     async def receive(self, update):
         callback = update.get("callback_query")
         message = (callback.get("message") if callback else update.get("message")) or {}
@@ -366,7 +470,8 @@ class Bot:
             return
         if callback:
             action = (callback.get("data") or "").removeprefix("menu:")
-            if action not in {"signals", "history", "test", "start", "stop", "account", "stats", "help", "settings"}:
+            if action not in {"signals", "history", "watch", "quiet", "test", "start", "stop",
+                              "account", "stats", "help", "settings"}:
                 action = "menu"
             if action != "test":
                 await self.telegram("answerCallbackQuery", callback_query_id=callback.get("id"))
@@ -387,137 +492,74 @@ class Bot:
                 mid = set_subscription(s, chat, action == "start", self.clock())
             return True, mid
 
-        fresh, mid = await self.vault.change(apply)
+        try:
+            fresh, mid = await self.vault.change(apply)
+        except StorageError:
+            # A settings outage must not lock viewers out of the Render scanner.
+            if action in ("quiet", "delete", "stop"):
+                self.live.watch(chat, False)
+            if action in ("start", "app", "menu", "signals", "history", "help", "quiet"):
+                await self.telegram("sendMessage", chat_id=chat, text=(
+                    "EUR/USD OTC · 5s\nSaved settings are unavailable. The live scanner works independently."),
+                    reply_markup=app_markup())
+                return
+            raise
         if not fresh:
             return
+        if action in ("stop", "delete", "quiet"):
+            self.live.watch(chat, False)
+        if action in ("stop", "delete", "unpin", "pin"):
+            self._pin_text.pop(chat, None)
+        if action == "delete":
+            for key in list(self.live.viewers):
+                if key[0] == chat:
+                    self.live.leave(*key)
+            for cache in (self._cooldown, self._last_banner, self._pin_time):
+                cache.pop(chat, None)
         removed = await self.remove_pin(chat, mid)
         if action == "test":
-            # A callback toast gives feedback without another chat notification.
             _, notice = await self.test_alert(chat)
             if callback:
                 await self.telegram("answerCallbackQuery", callback_query_id=callback.get("id"), text=notice)
             return
         if action in ("pin", "unpin"):
             _, notice = await self.set_pin(chat, action == "pin")
-        state = self.vault.state
-        user = state["users"].get(chat, account())
-        status = "ON" if user["enabled"] else "OFF"
+        if action in ("watch", "quiet"):
+            _, notice = await self.set_watch(chat, action == "watch")
+
+        user = self.vault.state["users"].get(chat, account())
+        watching = bool(self.live.watch_until(chat))
+        view = self.live.snapshot(chat)
         if action == "signals":
-            text = card_text(state, self.clock())
+            text = self.card(chat)
         elif action == "history":
-            text = history_text(state, self.clock())
-        elif action in ("pin", "unpin"):
+            text = history_text(view)
+        elif action in ("watch", "quiet", "pin", "unpin"):
             text = notice
         elif action == "stats":
-            text = (f"EUR/USD OTC · 30m\nValid evaluations: {state['evaluations']} / {state['checks']}\n"
-                    f"Directional alerts: {state['signals']}\nTelegram accepted for you: {user['received']}\n"
-                    "No verified win rate.")
+            text = (f"EUR/USD OTC · 5s · Current Render session\n"
+                    f"Price samples: {view['samples']}\nRolling checks: {view['checks']}\n"
+                    f"Signals: {view['signals']}\nNo verified win rate.")
         elif action in ("account", "settings"):
-            text = f"EUR/USD OTC alerts: {status}\n/start to resume · /stop to pause\nTelegram accepted: {user['received']}"
+            status = "ON" if watching else "OFF"
+            pin = "Pinned" if user.get("pin_id") else "Off"
+            text = (f"Signal banners: {status}\nChat card: {pin}\n"
+                    "Use /watch for 5 minutes of banners, /quiet to stop, or /pin for one updating card.")
         elif action in ("terms", "privacy"):
             text = PUBLIC_URL + "/" + action
         elif action == "help":
             text = HELP
         elif action == "delete":
-            text = "Subscription deleted. Send /start to subscribe again."
+            text = "Saved account settings deleted. Close any open scanner to end viewing."
         elif action == "stop":
-            text = "Alerts and chat card updates paused. Send /start to resume alerts."
+            text = "Banners stopped and the chat card disabled. Close the Mini App to finish scanning."
         else:
-            text = (f"TraderGPT · EUR/USD OTC only\nTelegram alerts: {status}\n"
-                    "Checks at :01 and :31 UTC. WAIT is silent. /history shows recent signals.\n"
-                    "Use /test to check delivery or /pin to pin a live card. No laptop needed.\n"
-                    "Experimental signals only. This bot does not place trades.")
+            text = ("TraderGPT · EUR/USD OTC · 5s\n\n"
+                    "Open the scanner for live HIGHER or LOWER calls. It starts automatically "
+                    "and keeps checking as new prices arrive.\n\n"
+                    "Use Always on Top inside the Mini App or /pin for a live chat card. "
+                    "/watch enables temporary Telegram banners when you switch apps.\n"
+                    "Signals only. No trades or verified win rate.")
         if not removed:
             text += "\nIf a card is still pinned, unpin it manually in Telegram."
-        await self.telegram("sendMessage", chat_id=chat, text=text, reply_markup=menu(user["enabled"]))
-
-    async def run(self):
-        async with self._scan_lock:
-            now = int(self.clock())
-            slot = market.bucket(now)
-
-            def reserve(s):
-                if s["claim"] >= slot:
-                    return "duplicate"
-                preserve_last(s)
-                s["claim"] = slot
-                s["last_clock"] = now
-                if s["auth_block"] == self.feed_identity:
-                    s["latest"] = market.wait(slot, "Feed authorization required", now)
-                    return "paused"
-                if s["paused_until"] > now:
-                    s["latest"] = market.wait(slot, "Feed quota paused", now)
-                    return "paused"
-                s["latest"] = market.wait(slot, "Checking the new interval", now)
-                return "claimed"
-
-            result = await self.vault.change(reserve)
-            if result != "claimed":
-                if result == "paused":
-                    await self.refresh_pins()
-                return result, slot
-            signal = await market.scan(self.client, slot, self.api_key, self.clock)
-
-            def finalize(s):
-                if s["claim"] != slot:
-                    return []
-                s["checks"] += 1
-                s["latest"] = signal
-                entry = record(signal)
-                s["recent"] = (s["recent"] + [entry])[-48:]
-                s["auth_block"] = self.feed_identity if signal.get("authorization_required") else None
-                if signal["reason"] == "Feed quota reached":
-                    s["paused_until"] = (signal["checked_at"] + signal["retry_after"]
-                                         if signal.get("retry_after") else (slot // 86400 + 1) * 86400)
-                if signal["valid"]:
-                    s["evaluations"] += 1
-                if not signal["side"]:
-                    return []
-                s["signals"] += 1
-                s["last_signal"] = entry
-                return [c for c, u in s["users"].items() if u["enabled"] and self.permits(c)]
-
-            recipients = await self.vault.change(finalize)
-            if recipients:
-                await self.notify(recipients, signal)
-            await self.refresh_pins()
-            return "checked", slot
-
-    async def notify(self, recipients, signal):
-        # The committed slot is the outbox claim: never retry an uncertain send.
-        attempts = {}
-        for chat in recipients:
-            if not 0 <= self.clock() - signal["slot"] <= market.MAX_LAG:
-                break
-            user = self.vault.state["users"].get(chat)
-            if not user or not user["enabled"] or not self.permits(chat):
-                continue
-            params = {"chat_id": chat, "text": summary(signal), "reply_markup": app_markup()}
-            res = await self.telegram("sendMessage", **params)
-            # Telegram explicitly rejected a rate-limited request. Retry only
-            # this definite non-delivery and only if the alert is still fresh.
-            delay = res.get("retry_after")
-            if delay and self.clock() + delay - signal["slot"] < market.MAX_LAG:
-                await asyncio.sleep(delay)
-                state = await self.vault.read(force=True)
-                if (state["users"].get(chat, {}).get("enabled") and
-                        0 <= self.clock() - signal["slot"] <= market.MAX_LAG):
-                    res = await self.telegram("sendMessage", **params)
-            attempts[chat] = {"at": int(self.clock()), "slot": signal["slot"], "status": outcome(res)}
-            if len(recipients) > 1:
-                await asyncio.sleep(.06)
-
-        def count(s):
-            for chat, attempt in attempts.items():
-                accepted = attempt["status"] == "accepted"
-                s["sent" if accepted else "failed"] += 1
-                user = s["users"].get(chat)
-                if not user:
-                    continue
-                user["delivery"] = attempt
-                if accepted:
-                    user["received"] += 1
-                elif attempt["status"] == "blocked":
-                    blocked(user)
-        if attempts:
-            await self.vault.change(count)
+        await self.telegram("sendMessage", chat_id=chat, text=text, reply_markup=menu(watching))

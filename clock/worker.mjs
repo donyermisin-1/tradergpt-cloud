@@ -1,4 +1,4 @@
-// Cloudflare only schedules work and persists an opaque snapshot. The feed,
+// Cloudflare only sends health heartbeats and persists an opaque snapshot. The feed,
 // decisions, token and Telegram deliveries all stay on the fixed Render origin.
 const ORIGIN = "https://tradergpt-cloud.onrender.com";
 const MAX_BYTES = 600000;
@@ -62,8 +62,7 @@ async function snapshot(req, env, key) {
   if (!obj || !Number.isSafeInteger(obj.revision) || obj.revision < 0 ||
       typeof obj.ciphertext !== "string" || obj.ciphertext.length > MAX_BYTES ||
       !/^[A-Za-z0-9_=-]{40,}$/.test(obj.ciphertext)) return json({ error: "invalid" }, 400);
-  // A conditional write stops overlapping deployments and concurrent requests
-  // from accepting the same half-hour, or reverting someone else's /stop.
+  // Conditional writes keep simultaneous changes from reverting a /stop.
   const change = await env.DB.prepare(
     "UPDATE state SET revision=revision+1, ciphertext=? WHERE id=1 AND revision=? AND client_hash=?"
   ).bind(obj.ciphertext, obj.revision, row.client_hash).run();
@@ -77,7 +76,7 @@ async function dispatch(env, kind, start) {
   ).bind(kind, start).run();
   let result = "failed", slot = null;
   // A sleeping web service can take over a minute to accept its first
-  // request. The Render-side claim makes transport retries idempotent.
+  // request. This heartbeat is idempotent and cannot start the feed.
   const delays = [8000, 16000, 32000, 40000];
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {

@@ -1,125 +1,57 @@
-"""Shared Mini App and Telegram views. Only normalized check metadata leaves the vault."""
+"""Telegram plain text views. Never display historical directions as new signals."""
 from datetime import datetime, timezone
-
-import market
 
 TEST_INTERVAL = 60
 PIN_INTERVAL = 20
 PENDING_TIMEOUT = 60
 
 
-def stamp(t):
-    return datetime.fromtimestamp(t, timezone.utc).strftime("%d %b %H:%M UTC")
+def stamp(ms):
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%H:%M:%S")
 
 
 def label(side):
-    return {1: "HIGHER", -1: "LOWER", 0: "WAIT"}[side]
+    return {1: "HIGHER", -1: "LOWER", 0: "SCANNING"}[side]
 
 
-def current(state, now):
-    slot = market.bucket(now)
-    last = state.get("latest")
-    if not last or last["slot"] != slot or not last["checked_at"] <= now < last["expires"]:
-        if now - slot > market.MAX_LAG:
-            return market.wait(slot, "No fresh check this interval", 0)
-        return market.wait(slot, "Awaiting this half-hour's check", 0)
-    if last["reason"] == "Checking the new interval" and now - slot > market.MAX_LAG:
-        return market.wait(slot, "Check interrupted; waiting for next interval", 0)
-    return last
+def span(call):
+    return f"{stamp(call['issued_ms'])} → {stamp(call['expires_ms'])} UTC"
 
 
-def next_check(signal, now):
-    slot = market.bucket(now)
-    if signal["checked_at"] or now - slot > market.MAX_LAG:
-        slot += market.INTERVAL
-    return slot + 60
+def signal_text(call):
+    arrow = "↗" if call["side"] > 0 else "↘"
+    return (f"{arrow} {label(call['side'])} · EUR/USD OTC · 5s\n"
+            f"{span(call)}\n{call['reason']}\n"
+            "Experimental. Ignore after the end time.")
 
 
-def record(signal):
-    result = ("directional" if signal["side"] else "wait") if signal["valid"] else signal["reason"]
-    return {"slot": signal["slot"], "checked_at": signal["checked_at"], "result": result,
-            "side": signal["side"] if signal["valid"] else 0, "reason": signal["reason"]}
-
-
-def history_row(row, latest=None):
-    """Older snapshots saved a category but not the sign. Never infer one."""
-    slot = row["slot"]
-    if ("side" not in row and latest and latest["slot"] == slot
-            and latest["checked_at"] == row["checked_at"] and latest["valid"]
-            and record(latest)["result"] == row["result"]):
-        row = record(latest)
-    directional = row["result"] == "directional"
-    valid = directional or row["result"] == "wait"
-    side = row.get("side") if directional else 0
-    if directional and side not in (1, -1):
-        side = None
-    reason = row.get("reason") or ("Direction not recorded" if directional else
-                                   "No direction" if valid else row["result"])
-    return {"slot": slot, "checked_at": row["checked_at"], "expires": slot + market.INTERVAL,
-            "directional": directional, "side": side, "valid": valid, "reason": reason}
-
-
-def history(state):
-    rows = [history_row(r, state["latest"]) for r in reversed(state["recent"][-48:])]
-    last = next((r for r in rows if r["directional"]), None)
-    if not last and state.get("last_signal"):
-        last = history_row(state["last_signal"])
-    return rows, last
-
-
-def preserve_last(state):
-    """Before replacing the previous evaluation, retain any recoverable legacy direction."""
-    recent, latest = state["recent"], state["latest"]
-    if (recent and "side" not in recent[-1] and latest and latest["valid"]
-            and latest["slot"] == recent[-1]["slot"]
-            and latest["checked_at"] == recent[-1]["checked_at"]
-            and record(latest)["result"] == recent[-1]["result"]):
-        recent[-1] = record(latest)
-    if not state.get("last_signal"):
-        state["last_signal"] = next((r for r in reversed(recent) if r["result"] == "directional"), None)
-
-
-def summary(signal):
-    msg = f"EUR/USD OTC · {label(signal['side'])}"
-    if signal["side"]:
-        msg += f" · Ends {stamp(signal['expires'])}"
-    msg += f"\n{signal['reason']}"
-    if signal["checked_at"]:
-        msg += f"\nChecked {stamp(signal['checked_at'])}"
-    return msg + "\nExperimental alert only. No trade placed."
-
-
-def history_line(row, now):
-    side = label(row["side"]) if row["side"] is not None else "Signal (direction not recorded)"
-    end = "Expired" if row["expires"] <= now else "Ends"
-    return f"{stamp(row['checked_at'])} · {side} · {end} {stamp(row['expires'])}"
-
-
-def history_text(state, now):
-    rows, last = history(state)
-    signals = [r for r in rows if r["directional"]][:6]
-    if not signals and last:
-        signals = [last]
-    lines = ["EUR/USD OTC · Signal history", f"{sum(r['directional'] for r in rows)} signals "
-             f"in {len(rows)} recent checks. WAIT checks are silent."]
-    if signals:
-        lines.extend(history_line(r, now) for r in signals)
+def card_text(view, *, active=True):
+    if active and view["call"]:
+        return signal_text(view["call"])
+    heading = "EUR/USD OTC · 5s"
+    if not active or view["phase"] == "idle":
+        status = "Scanner idle. Open the Mini App to resume."
     else:
-        lines.append("No signals in saved history yet.")
-    lines.append("Open the Mini App for all recent checks. Past signals are not current alerts.")
+        status = view["reason"]
+    rows = view.get("history", [])
+    if rows:
+        last = rows[0]
+        day = datetime.fromtimestamp(last["issued_ms"] / 1000, timezone.utc).strftime("%d %b")
+        status += f"\n\nPrevious call · {day}\n{label(last['side'])} · {span(last)}\nNot a new signal."
+    return f"{heading}\n{status}"
+
+
+def history_text(view):
+    rows = view["history"][:8]
+    lines = ["EUR/USD OTC · 5s · Recent signals"]
+    for call in rows:
+        day = datetime.fromtimestamp(call["issued_ms"] / 1000, timezone.utc).strftime("%d %b")
+        state = "Active" if call == view["call"] else "Past"
+        lines.append(f"{state} · {day} · {label(call['side'])} · {span(call)}")
+    if not rows:
+        lines.append("No 5-second calls yet. Open the scanner to start.")
+    lines.append("Past signals are not current calls.")
     return "\n\n".join(lines)
-
-
-def card_text(state, now):
-    signal = current(state, now)
-    msg = summary(signal)
-    if not signal["side"]:
-        _, last = history(state)
-        if last:
-            msg += "\n\nLast signal: " + history_line(last, now)
-    due = next_check(signal, now)
-    msg += "\nNext check: " + (stamp(due) if due > now else "due now")
-    return msg
 
 
 def account():

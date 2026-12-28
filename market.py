@@ -1,8 +1,12 @@
-"""Pocket Option EUR/USD OTC only. Closed 30m candles, no training or order execution."""
+"""One instrument, sampled in memory. No broker session, orders or raw quote API."""
 from __future__ import annotations
 
+import asyncio
+from collections import deque
+from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+import json
 import math
-import statistics
 import time
 
 import httpx
@@ -10,132 +14,305 @@ import httpx
 SYMBOL = "EUR/USD OTC"
 INSTRUMENT = "po.EURUSD_otc"
 BROKER = "pocketoption"
-INTERVAL = 1800
-MAX_LAG = 300
-LOOKBACK = 12
+INTERVAL = 5
+HORIZON_MS = 5_000
+FRESH_MS = 2_450
 BASE = "https://otcfeed.com/v1/"
 PARAMS = {"symbol": INSTRUMENT, "broker": BROKER}
+# Two current-price snapshots and one freshness request per 3.2 seconds.
+# Keep a margin under 60 calls/minute, shared by every active viewer.
+SAMPLE_SECONDS = 1.60
+REQUEST_LIMIT = 58
+SCALE = 1_000_000
 
 
 class NoData(Exception):
-    """Only fixed, non-sensitive reasons should be exposed to clients."""
-
-    def __init__(self, message, **details):
-        super().__init__(message)
-        self.details = details
+    def __init__(self, reason, *, retry=0, blocked=False):
+        super().__init__(reason)
+        self.retry, self.blocked = retry, blocked
 
 
-def bucket(now):
-    return int(now // INTERVAL) * INTERVAL
+@dataclass(frozen=True)
+class Sample:
+    at: int  # UTC ms when Render observed the price, NOT a broker execution time.
+    price: int
+    verified: int  # Last source freshness watermark, not a fabricated tick time.
 
 
 def number(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    return type(value) in (float, int) and -1e14 < value < 1e14 and math.isfinite(value)
 
 
-def live_status(payload, now):
-    # /quality accepts one symbol. Never fetch a multi-pair market list.
-    if (not isinstance(payload, dict) or payload.get("ok") is not True or payload.get("sandbox") or
-            payload.get("symbol") != INSTRUMENT or payload.get("broker") != BROKER):
-        raise NoData("Market status unavailable")
-    if payload.get("status") != "LIVE":
-        raise NoData("Market closed or feed not live")
-    stamp = payload.get("updated")
-    if not number(stamp) or not -5 <= now - stamp <= 30:
-        raise NoData("Quote is stale")
-    return int(stamp)
-
-
-def closed_bars(payload, slot):
+def verify_identity(payload):
     if (not isinstance(payload, dict) or payload.get("ok") is not True or
             payload.get("symbol") != INSTRUMENT or payload.get("broker") != BROKER or
-            payload.get("market") != "otc" or payload.get("tf") != "30m" or
-            payload.get("sandbox") or payload.get("locked") or
-            payload.get("tier") not in {"preview", "free", "starter", "pro", "business"}):
-        raise NoData("Unverified data source")
-    payout = payload.get("payout")
+            payload.get("sandbox") or payload.get("locked") or payload.get("delayed")):
+        raise NoData("Cannot verify the Pocket Option feed.")
+
+
+def verify_status(data, now):
+    verify_identity(data)
+    if data.get("status") != "LIVE":
+        raise NoData("Market closed or feed not live.")
+    updated = data.get("updated")
+    if not number(updated) or not -0.35 <= now - updated <= 2.5:
+        raise NoData("Price updates are delayed.")
+    return int(updated * 1000)
+
+
+def price_of(row, now):
+    if (not isinstance(row, dict) or not number(row.get("time")) or
+            row["time"] != int(now // 60) * 60):
+        raise NoData("Waiting for the current quote.")
+    values = [row.get(k) for k in ("open", "high", "low", "close")]
+    if not all(number(v) and .25 < v < 4 for v in values):
+        raise NoData("Invalid price data.")
+    op, high, low, close = values
+    if not low <= min(op, close) <= max(op, close) <= high:
+        raise NoData("Inconsistent price data.")
+    return round(close * SCALE)
+
+
+def verify_open(data):
+    payout = data.get("payout")
     if payout is not None and (not isinstance(payout, dict) or payout.get("active") is not True):
-        raise NoData("Market inactive")
-    rows = payload.get("candles")
-    if not isinstance(rows, list) or len(rows) < LOOKBACK + 1:
-        raise NoData("Waiting for 12 complete bars and a live interval")
-    current = rows[-1]
-    if (not isinstance(current, dict) or current.get("time") != slot or
-            current.get("complete") is not False or current.get("forming") is not True):
-        raise NoData("No current interval")
-    # Never score the still-changing close. Require exactly adjacent, finished bars.
-    bars = rows[-LOOKBACK - 1:-1]
-    for i, row in enumerate(bars):
-        if (not isinstance(row, dict) or row.get("time") != slot - (LOOKBACK - i) * INTERVAL or
-                row.get("complete") is not True or row.get("forming")):
-            raise NoData("Gap or incomplete candle", gap_at=slot - (LOOKBACK - i) * INTERVAL)
-        values = [row.get(k) for k in ("open", "high", "low", "close")]
-        if not all(number(v) and 0 < v < 10 for v in values):
-            raise NoData("Invalid candle")
-        o, h, low, c = values
-        if not low <= min(o, c) <= max(o, c) <= h:
-            raise NoData("Inconsistent candle")
-    return bars
+        raise NoData("Market inactive.")
 
 
-def evaluate(bars):
-    """Deterministic, uncalibrated trend confirmation; no claims of probability."""
-    close = [x["close"] for x in bars]
-    fast = statistics.fmean(close[-4:])
-    slow = statistics.fmean(close)
-    typical = statistics.median(b["high"] - b["low"] for b in bars[:-1])
-    last = bars[-1]
-    span = last["high"] - last["low"]
-    body = last["close"] - last["open"]
-    if typical <= 0 or span <= 0 or span > typical * 3:
-        return 0, "Flat or unusually volatile candle"
-    if abs(body) < 0.4 * span or abs(fast - slow) < 0.2 * typical:
-        return 0, "Weak candle or sideways trend"
-    if fast > slow and close[-1] > fast and close[-1] > close[-4] and body > 0:
-        return 1, "Uptrend, positive momentum and a rising close"
-    if fast < slow and close[-1] < fast and close[-1] < close[-4] and body < 0:
-        return -1, "Downtrend, negative momentum and a falling close"
-    return 0, "Trend, momentum and candle disagree"
+def current_price(data, now):
+    """Read the changing last price, never score the one-minute candle itself."""
+    verify_identity(data)
+    verify_open(data)
+    if (data.get("market") != "otc" or data.get("tf") != "1m" or
+            data.get("tier") not in ("preview", "free", "starter", "pro", "business")):
+        raise NoData("Cannot verify the market.")
+    rows = data.get("candles")
+    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict) or
+            rows[0].get("complete") is not False or rows[0].get("forming") is not True):
+        raise NoData("Waiting for a live price.")
+    return price_of(rows[0], now)
 
 
-def wait(slot, reason, now, **extra):
-    return {"slot": slot, "expires": slot + INTERVAL, "side": 0, "reason": reason,
-            "checked_at": int(now), "valid": False, **extra}
+def stream_sample(row, now):
+    # The documented single-symbol stream is scoped by the HTTPS request;
+    # its event body may omit the symbol/broker. Never accept conflicting ones.
+    if (not isinstance(row, dict) or row.get("symbol", INSTRUMENT) != INSTRUMENT or
+            row.get("broker", BROKER) != BROKER or row.get("market", "otc") != "otc" or
+            row.get("sandbox") or row.get("locked") or row.get("delayed") or
+            row.get("complete") or row.get("forming") is False or row.get("ok") is False):
+        raise NoData("Cannot verify the stream.")
+    verify_open(row)
+    t = row.get("at")
+    if not number(t) or not -0.35 <= now - t <= 1.9:
+        raise NoData("Stream update delayed.")
+    return Sample(int(now * 1000), price_of(row, now), int(t * 1000))
 
 
-async def request(client, path, params, key=""):
-    headers = {"Authorization": "Bearer " + key} if key else {}
-    r = await client.get(BASE + path, params=params, headers=headers, timeout=9, follow_redirects=False)
-    if r.status_code in (401, 403):
-        raise NoData("Feed authorization required", authorization_required=True)
-    if r.status_code == 429:
-        delay = r.headers.get("retry-after", "")
-        if delay.isdecimal() and len(delay) <= 6 and int(delay) > 0:
-            raise NoData("Feed quota reached", retry_after=int(delay))
-        raise NoData("Feed quota reached")
-    if r.status_code != 200 or len(r.content) > 512000:
-        raise NoData("Feed temporarily unavailable")
-    return r.json()
+def header_int(headers, key):
+    raw = headers.get(key, "")
+    return int(raw) if raw.isdecimal() and len(raw) <= 12 else None
 
 
-async def scan(client, slot, api_key="", clock=time.time):
-    """One documented public freshness check and at most one candle call per slot."""
-    now = clock()
-    if not 0 <= now - slot <= MAX_LAG:
-        return wait(slot, "Outside the fresh scan window", now)
-    try:
-        status = await request(client, "quality", PARAMS)
-        stamp = live_status(status, clock())
-        data = await request(client, "candles", {**PARAMS, "tf": "30m", "limit": LOOKBACK + 1}, api_key)
-        now = clock()
-        if now - stamp > 30 or not 0 <= now - slot <= MAX_LAG:
-            raise NoData("Quote expired while fetching candles")
-        bars = closed_bars(data, slot)
-        side, reason = evaluate(bars)
-        return {"slot": slot, "expires": slot + INTERVAL, "side": side, "reason": reason,
-                "checked_at": int(now), "valid": True, "quote_at": stamp,
-                "last_closed_at": slot, "bars": len(bars), "tier": data["tier"]}
-    except NoData as exc:
-        return wait(slot, str(exc), clock(), **exc.details)
-    except (ValueError, TypeError, KeyError, OverflowError, httpx.HTTPError):
-        return wait(slot, "No reliable feed response", clock())
+class Feed:
+    """Use the documented current-price preview, or an explicitly enabled licensed stream."""
+    def __init__(self, client, key="", stream=False, clock=time.time):
+        self.client, self.clock, self.stream = client, clock, stream
+        self.headers = {"Authorization": "Bearer " + key} if key else {}
+        self.kind = "stream" if stream else "snapshots" if key else "preview"
+        self.next_request = self.retry_at = 0.
+        self.blocked = False
+        self._requests = deque()
+        self.index = self.verified = 0
+
+    def gate(self):
+        now = self.clock()
+        if self.blocked or (self.stream and not self.headers):
+            raise NoData("Feed permission required.", blocked=True)
+        if self.retry_at > now:
+            raise NoData("Feed limit reached. Retrying when available.", retry=self.retry_at - now)
+        while self._requests and self._requests[0] <= now - 60:
+            self._requests.popleft()
+        if len(self._requests) >= REQUEST_LIMIT:
+            raise NoData("Feed cooling down.", retry=max(.2, self._requests[0] + 60.1 - now))
+        self._requests.append(now)
+
+    def check(self, response):
+        status, h, now = response.status_code, response.headers, self.clock()
+        if status in (401, 403):
+            self.blocked = True
+            raise NoData("Feed permission required.", blocked=True)
+        minute = header_int(h, "x-ratelimit-remaining")
+        day = header_int(h, "x-ratelimit-remaining-day")
+        if day == 0:
+            reset = header_int(h, "x-ratelimit-reset-day") or (int(now // 86400) + 1) * 86400
+            self.retry_at = max(self.retry_at, reset + 1)
+        if minute == 0:
+            self.retry_at = max(self.retry_at, (header_int(h, "x-ratelimit-reset") or now + 60) + 1)
+        if status in (429, 503):
+            retry = header_int(h, "retry-after")
+            if retry is None and h.get("retry-after"):
+                try:
+                    retry = math.ceil(parsedate_to_datetime(h["retry-after"]).timestamp() - now)
+                except (ValueError, TypeError, OverflowError):
+                    pass
+            if status == 429 and retry is None and self.retry_at <= now:
+                retry = (int(now // 86400) + 1) * 86400 - now
+            self.retry_at = max(self.retry_at, now + max(2, retry or 5))
+            raise NoData("Feed limit reached." if status == 429 else "Feed unavailable.",
+                         retry=self.retry_at - now)
+        if status != 200:
+            raise NoData("Price feed unavailable.", retry=10)
+        if h.get("date"):
+            try:
+                lag = now - parsedate_to_datetime(h["date"]).timestamp()
+            except (ValueError, TypeError, OverflowError):
+                raise NoData("Invalid quote timestamp.") from None
+            if not -.75 <= lag <= 2.75:
+                raise NoData("Price response is stale.")
+
+    async def fetch(self, path, params):
+        self.gate()
+        headers = self.headers if path == "candles" else {}
+        r = await self.client.get(BASE + path, params=params, headers=headers, timeout=1.8,
+                                  follow_redirects=False)
+        self.check(r)
+        if len(r.content) > 128000:
+            raise NoData("Invalid quote response.")
+        return r.json()
+
+    async def sample(self):
+        """One series for the whole service; refreshing the app never resets the limit."""
+        await asyncio.sleep(max(0, self.next_request - self.clock()))
+        start = self.clock()
+        self.next_request = start + SAMPLE_SECONDS
+        async with asyncio.timeout(1.9):
+            if self.index == 0:
+                updated = verify_status(await self.fetch("quality", PARAMS), self.clock())
+                if updated <= self.verified:
+                    raise NoData("No new price updates.")
+                self.verified, self.index = updated, 0
+            price = await self.fetch("candles", {**PARAMS, "tf": "1m", "limit": 1})
+        now = self.clock()
+        if not 0 <= now - start < 1.9 or not -350 <= now * 1000 - self.verified <= 4600:
+            raise NoData("Price response is stale.")
+        value = current_price(price, now)
+        self.index = (self.index + 1) % 2
+        return Sample(int(now * 1000), value, self.verified)
+
+    async def quotes(self):
+        self.index = 0
+        if not self.stream:
+            while True:
+                yield await self.sample()
+        self.gate()
+        async with self.client.stream("GET", BASE + "stream", params=PARAMS,
+                                      headers=self.headers, follow_redirects=False,
+                                      timeout=httpx.Timeout(5, read=20)) as response:
+            self.check(response)
+            if not response.headers.get("content-type", "").lower().startswith("text/event-stream"):
+                raise NoData("Invalid stream type.")
+            async for line in response.aiter_lines():
+                if len(line) > 8192:
+                    raise NoData("Invalid stream response.")
+                if not line.startswith("data:"):
+                    continue
+                item = stream_sample(json.loads(line[5:]), self.clock())
+                if item.verified <= self.verified:
+                    continue
+                self.verified = item.verified
+                yield item
+
+
+def direction(points):
+    """Short-horizon momentum heuristic, not a probability or a trading order."""
+    moves = [b.price - a.price for a, b in zip(points, points[1:])]
+    moving = [x for x in moves if x]
+    if not moves or not moves[-1] or len(moving) < 2:
+        return 0, "Waiting for a fresh price move."
+    net = sum(moving)
+    distance = sum(map(abs, moving))
+    side = (net > 0) - (net < 0)
+    agree = sum(1 for d in moving if side * d > 0)
+    if (abs(net) < 10 or moves[-1] * side <= 0 or agree * 3 < len(moving) * 2 or
+            abs(net) * 100 < distance * 50):
+        return 0, "Mixed movement in the last 5 seconds."
+    if max(map(abs, moving)) * 100 > distance * 88:
+        return 0, "Isolated jump. Checking the next price."
+    word = "up" if side == 1 else "down"
+    return side, f"{agree} of {len(moving)} price moves went {word}."
+
+
+class Window:
+    """Continuous analysis with a single, non-overlapping five-second call."""
+    def __init__(self):
+        self.points = deque(maxlen=128)
+        self.history = deque(maxlen=48)
+        self.samples = self.checks = self.signals = 0
+        self.start = self.evidence = 0
+        self.active = None
+        self.clear("idle", "Open the scanner in Telegram.")
+
+    def clear(self, phase, reason):
+        self.points.clear()
+        self.start = self.evidence = 0
+        self.active = None
+        self.phase, self.reason = phase, reason
+
+    def accept(self, item):
+        t = item.at
+        if self.points:
+            prev = self.points[-1]
+            if t <= prev.at or item.verified < prev.verified:
+                self.clear("delayed", "The price clock changed. Rechecking.")
+                return
+            if t - prev.at > FRESH_MS:
+                self.clear("warming", "Collecting fresh samples.")
+        if not self.points:
+            self.start = t
+            self.evidence = t
+        elif item.price != self.points[-1].price or item.verified > self.points[-1].verified:
+            # Either a changed price or a newer provider watermark confirms a
+            # fresh observation. This is not a broker execution timestamp.
+            self.evidence = t
+        else:
+            self.evidence = max(self.evidence, item.verified)
+        if t - self.evidence > FRESH_MS:
+            self.clear("delayed", "Waiting for a fresh price.")
+            return
+        self.samples += 1
+        self.points.append(item)
+        # Retain the last observation at or before the left boundary as a
+        # baseline. Count only moves observed strictly inside the rolling window.
+        while len(self.points) > 1 and self.points[1].at <= t - HORIZON_MS:
+            self.points.popleft()
+        if t - self.points[0].at < HORIZON_MS or len(self.points) < 4:
+            self.phase, self.reason = "warming", "Reading the first 5 seconds of prices."
+            return
+        self.checks += 1
+        side, reason = direction(list(self.points))
+        if self.active and self.active["expires_ms"] <= t:
+            self.active = None
+        if side and not self.active:
+            self.signals += 1
+            self.active = {"issued_ms": t, "expires_ms": t + HORIZON_MS,
+                           "side": side, "reason": reason}
+            self.history.appendleft(self.active)
+        self.phase, self.reason = "scanning", reason
+
+    def view(self, now):
+        latest = self.points[-1].at if self.points else None
+        phase, reason, call = self.phase, self.reason, self.active
+        fresh = latest + FRESH_MS if latest is not None else None
+        if latest is not None and not latest <= now < fresh:
+            phase, reason, call = "delayed", "Waiting for a fresh quote.", None
+        if call and not call["issued_ms"] <= now < call["expires_ms"]:
+            call = None
+        if call:
+            phase, reason = "signal", call["reason"]
+        elif self.active and phase == "scanning":
+            reason = "Reading the next price move."
+        pts = list(self.points)
+        return {"phase": phase, "reason": reason, "call": call, "sample_ms": latest,
+                "fresh_until_ms": fresh, "samples": self.samples, "checks": self.checks,
+                "signals": self.signals, "warm_ms": min(HORIZON_MS, latest - self.start) if latest else 0,
+                "moves": [(b.price > a.price) - (b.price < a.price) for a, b in zip(pts, pts[1:])][-10:]}

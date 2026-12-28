@@ -6,8 +6,7 @@ preview_urls = false
 [observability]
 enabled = false
 [triggers]
-# A minute heartbeat keeps the independent service monitored. The Render-side
-# slot claim still performs at most one OTC feed scan per 30-minute candle.
+# Optional legacy health heartbeat only. Cannot start the Render scanner.
 crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
