@@ -138,6 +138,22 @@ test('all controls, assets and motion accessibility',()=>{
   assert.doesNotMatch(html+js,/30m\b|half.hour|30.minute|Next candle|countdown|1800\b|browserLink/i);
 });
 
+test('Demo/Real selector is local, visible and clearly not broker integration',async()=>{
+  const f=await fixture(),n=f.n;
+  assert.equal(n.demoMode['aria-pressed'],'true');
+  assert.equal(n.realMode['aria-pressed'],'false');
+  assert.equal(n.modeLabel.textContent,'DEMO');
+  n.realMode.onclick();
+  assert.equal(n.demoMode['aria-pressed'],'false');
+  assert.equal(n.realMode['aria-pressed'],'true');
+  assert.equal(n.modeLabel.textContent,'REAL');
+  assert.equal(n.modeStage.textContent,'Real');
+  assert.equal(f.saved.get('tradergpt.otc.accountMode.v1'),'real');
+  assert.equal(f.calls.some(r=>r.path==='/api/real'||r.path==='/api/demo'),false);
+  n.demoMode.onclick();
+  assert.equal(f.saved.get('tradergpt.otc.accountMode.v1'),'demo');
+});
+
 test('outside Telegram there is no market connection, account read or writable button',async()=>{
   const f=await fixture({guest:true});
   assert.equal(f.sockets.length,0);

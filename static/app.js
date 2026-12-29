@@ -7,6 +7,7 @@ const tabs = [...document.querySelectorAll('.tabs button')];
 const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const barKey = 'tradergpt.otc.pin.v1';
 const cardsKey = 'tradergpt.otc.largeCards.v1';
+const modeKey = 'tradergpt.otc.accountMode.v1';
 const charts = createCharts($);
 const vibrationKey = 'tradergpt.otc.vibration.v1';
 let view = 'signals', dialog = null, selected = null, filter = 0, visibleRows = 12;
@@ -16,6 +17,7 @@ let blocked = false, pageActive = tg?.isActive !== false, away = false, offline 
 let barPinned = false, vibration = true, glow, toastTimer, lastAccountPoll = 0, loading = false;
 let watchServerTime = 0, fullCalls = true, stageID = 0;
 let lastPaint = '', expiryTimer;
+let accountMode = 'demo';
 
 if (tg) {
   try { tg.ready(); tg.expand(); } catch {}
@@ -87,6 +89,20 @@ function onUpdate(data) {
       'Render reads live price updates from the OTCFeed stream.' :
       'Render samples the changing price of the current minute from OTCFeed, not a tick-by-tick stream.') +
       ' Samples and Telegram delivery can lag behind your broker.');
+  }
+  draw();
+}
+
+function setAccountMode(mode, persist = true) {
+  accountMode = mode === 'real' ? 'real' : 'demo';
+  const isReal = accountMode === 'real';
+  document.body.dataset.accountMode = accountMode;
+  $('demoMode').setAttribute('aria-pressed', String(!isReal));
+  $('realMode').setAttribute('aria-pressed', String(isReal));
+  put('modeLabel', isReal ? 'REAL' : 'DEMO');
+  put('modeStage', isReal ? 'Real' : 'Demo');
+  if (persist) {
+    try { window.localStorage.setItem(modeKey, accountMode); } catch {}
   }
   draw();
 }
@@ -215,7 +231,8 @@ function draw(snap = client.snapshot()) {
   floating.render({
     id:c?.issued_ms, side: c ? label(c) : title, tone:accent,
     time:c ? ts : live ? 'Updated ' + ts : status,
-    last:last ? {side:label(last), tone:lastIsLive ? tone(last) : 'muted', time:span(last), active:lastIsLive} : null
+    last:last ? {side:label(last), tone:lastIsLive ? tone(last) : 'muted', time:span(last), active:lastIsLive} : null,
+    mode: accountMode
   });
   drawUser(snap.now);
 }
@@ -536,6 +553,8 @@ $('vibrate').onchange = () => {
   vibration = $('vibrate').checked;
   try { window.localStorage.setItem(vibrationKey,vibration ? '1' : '0'); } catch {}
 };
+$('demoMode').onclick = () => setAccountMode('demo');
+$('realMode').onclick = () => setAccountMode('real');
 
 if (!signedLaunch) {
   $('launch').hidden = false;
@@ -547,7 +566,9 @@ if (!signedLaunch) {
     fullCalls = window.localStorage.getItem(cardsKey) !== '0';
     vibration = window.localStorage.getItem(vibrationKey) !== '0';
     barPinned = window.localStorage.getItem(barKey) === '1';
+      accountMode = window.localStorage.getItem(modeKey) === 'real' ? 'real' : 'demo';
   } catch {}
+    setAccountMode(accountMode, false);
   $('vibrate').checked = vibration;
   $('fullCalls').checked = fullCalls;
   setBar(barPinned,false);

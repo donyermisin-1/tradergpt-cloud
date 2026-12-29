@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#000000">
   <title>TraderGPT · EUR/USD OTC · 5s</title>
   <link rel="preload" href="/static/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link id="theme" rel="stylesheet" href="/static/style.css?v=onyx-5s-2">
+  <link id="theme" rel="stylesheet" href="/static/style.css?v=onyx-5s-3">
   <script defer src="https://telegram.org/js/telegram-web-app.js?62"></script>
-  <script defer src="/static/float.js?v=onyx-5s-2"></script>
-  <script defer src="/static/live-client.js?v=onyx-5s-2"></script>
-  <script defer src="/static/charts.js?v=onyx-5s-2"></script>
-  <script defer src="/static/app.js?v=onyx-5s-2"></script>
+  <script defer src="/static/float.js?v=onyx-5s-3"></script>
+  <script defer src="/static/live-client.js?v=onyx-5s-3"></script>
+  <script defer src="/static/charts.js?v=onyx-5s-3"></script>
+  <script defer src="/static/app.js?v=onyx-5s-3"></script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -82,9 +82,15 @@
         <svg class="flags" aria-hidden="true"><use href="#i-pair"/></svg>
         <div class="stack">
           <div class="row"><h2>EUR/USD</h2><span class="otc">OTC</span></div>
-          <small>Pocket Option · Demo</small>
+          <small>Pocket Option · <b id="modeLabel">DEMO</b></small>
         </div>
-        <span class="period"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg> 5s</span>
+        <div class="instrumentMeta">
+          <div class="modeSwitch" role="group" aria-label="Account mode">
+            <button type="button" id="demoMode" aria-pressed="true">Demo</button>
+            <button type="button" id="realMode" aria-pressed="false">Real</button>
+          </div>
+          <span class="period"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg> 5s</span>
+        </div>
       </section>
       <article class="card hero" id="hero">
         <div class="readout">
@@ -149,7 +155,7 @@
           <span id="activityBars" aria-hidden="true"></span>
         </button>
       </div>
-      <div class="sourceNote"><span id="source">OTCFeed</span> · Experimental · Demo only</div>
+      <div class="sourceNote"><span id="source">OTCFeed</span> · Experimental · Signals only</div>
       <div class="actions" id="floatDock">
         <button class="btn gold" id="pinBtn" aria-pressed="false">
           <svg class="icon" aria-hidden="true"><use href="#i-window"/></svg><span id="floatLabel">Always on Top</span><span id="pinMark" hidden></span>
@@ -195,7 +201,7 @@
       </div>
       <div class="card">
         <h3>Risk notice</h3>
-        <p>No broker access or orders. Binary options can lose your full stake. There is no verified win rate. Use demo only.</p>
+        <p>No broker access or orders. Choose Demo for practice or Real for signals you intend to act on. This selector only labels the view; it does not connect to Pocket Option or place orders. Binary options can lose your full stake, and there is no verified win rate.</p>
         <div class="links"><a href="/terms">Terms</a><a href="/privacy">Privacy</a></div>
       </div>
     </section>
@@ -203,7 +209,7 @@
 
   <div id="signalStage" hidden>
     <button type="button" id="signalCard" aria-label="Return to scanner">
-      <span class="miniPair"><svg class="flags" aria-hidden="true"><use href="#i-pair"/></svg> EUR/USD <span class="otc">OTC</span><b>5s · Demo</b></span>
+      <span class="miniPair"><svg class="flags" aria-hidden="true"><use href="#i-pair"/></svg> EUR/USD <span class="otc">OTC</span><b>5s · <span id="modeStage">Demo</span></b></span>
       <span class="signalHalo"><svg class="icon" aria-hidden="true"><use href="#i-trend"/></svg></span>
       <strong id="signalWord" aria-live="assertive" aria-atomic="true"></strong>
       <span class="windowStamp" id="signalTime"></span>

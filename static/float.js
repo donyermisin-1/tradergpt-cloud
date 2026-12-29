@@ -44,7 +44,7 @@ function createFloat({change, tick, desktop = false}) {
     if (!canvas || !video) return;
     const previous = info.last && !info.last.active ?
       'Past: ' + info.last.side + '  ·  ' + info.last.time.slice(0,8) + ' UTC' : '';
-    const key = [info.side, info.time, info.tone, previous].join('/');
+    const key = [info.side, info.time, info.tone, previous, info.mode].join('/');
     if (frame === key) return;
     frame = key;
     const pen = canvas.getContext('2d');
@@ -61,7 +61,7 @@ function createFloat({change, tick, desktop = false}) {
     pen.fillText('EUR/USD OTC  ·  5s', 36, top);
     pen.fillStyle = '#d2c2aa';
     pen.font = '700 26px Inter, "Segoe UI", sans-serif';
-    pen.fillText('DEMO', 600, top, 88);
+    pen.fillText(info.mode === 'real' ? 'REAL' : 'DEMO', 600, top, 88);
     pen.fillStyle = accent;
     pen.shadowColor = accent + '65';
     pen.shadowBlur = 27;
@@ -86,7 +86,8 @@ function createFloat({change, tick, desktop = false}) {
       const info = viewingLast && data.last ? data.last : data;
       win.document.body.dataset.tone = info.tone;
       const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
-      put(card.title, info === data ? 'EUR/USD OTC · 5s' :
+      const mode = data.mode === 'real' ? 'Real' : 'Demo';
+      put(card.title, info === data ? 'EUR/USD OTC · 5s · ' + mode :
         (info.active ? 'Current call' : 'Past call · not live'));
       put(card.side, info.side);
       put(card.time, info.time);
