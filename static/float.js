@@ -1,7 +1,7 @@
 'use strict';
 
 // The only surfaces are Telegram's webview and its native PiP APIs.
-// No external viewer, popup link, screen capture, account data, or broker page.
+// No external viewer, popup link, screen capture, identity, trade amounts or broker page.
 function createFloat({change, tick, desktop = false}) {
   let win, card, video, canvas, stream, latest, preparation, discardTimer;
   let frame = '', error = '', viewingLast = false, starting = false;
@@ -29,7 +29,7 @@ function createFloat({change, tick, desktop = false}) {
     const help = active() ? win ?
       'The floating window is open. Tap Last call there to see it again.' :
       'Keep this Mini App open. When there’s no live call, the previous one is labeled Past.' :
-      error || (supported ? 'Show the live signal above other apps. Keep this Mini App open while you use it.' : unavailable);
+      error || (supported ? 'Show the signal and your confirmed win rate above other apps. Keep this Mini App open.' : unavailable);
     return {supported, help, active:active(), starting, retry};
   }
 
@@ -43,10 +43,9 @@ function createFloat({change, tick, desktop = false}) {
   function paint(info) {
     if (!canvas || !video) return;
     const previous = info.last && !info.last.active ?
-      'Past: ' + info.last.side + (info.last.result ? ' · ' + info.last.result : '') +
-      '  ·  ' + info.last.time.slice(0,8) + ' UTC' : '';
+      'Past: ' + info.last.side + '  ·  ' + info.last.time.slice(0,8) : '';
     const key = [info.side, info.time, info.tone, previous, info.mode,
-      info.score?.wins, info.score?.losses].join('/');
+      info.score?.wins, info.score?.losses, info.score?.rate].join('/');
     if (frame === key) return;
     frame = key;
     const pen = canvas.getContext('2d');
@@ -79,18 +78,25 @@ function createFloat({change, tick, desktop = false}) {
     pen.shadowBlur = 0;
     pen.fillStyle = '#fff3dc';
     pen.font = '600 36px Inter, "Segoe UI", sans-serif';
-    pen.fillText(info.time, 36, previous ? (desktop ? 273 : 246) : 297, 652);
+    pen.fillText(info.time, 36, desktop ? 270 : 254, 652);
+    if (info.score) {
+      // Keep my confirmed win rate at lower left, even in video-only Telegram
+      // clients. "—" means no personal decisions, not a 0% result.
+      pen.fillStyle = '#ffdb91';
+      pen.font = '720 33px Inter, "Segoe UI", sans-serif';
+      pen.fillText('My rate ' + info.score.rate, 36, 328, 235);
+    }
     if (previous) {
       pen.fillStyle = '#cec3b3';
       pen.font = '500 29px Inter, "Segoe UI", sans-serif';
-      pen.fillText(previous, 36, 328, 650);
+      pen.fillText(previous, 290, 328, 394);
     }
     stream?.getVideoTracks?.()[0]?.requestFrame?.();
   }
 
   function standby() {
     // Never flash a default Demo label or replay an old direction on open.
-    paint({side:'Connecting', tone:'wait', time:'Waiting for fresh data', mode:latest?.mode});
+    paint({side:'Connecting', tone:'wait', time:'Waiting for fresh data', mode:latest?.mode,score:latest?.score});
   }
 
   function render(data) {
@@ -103,14 +109,14 @@ function createFloat({change, tick, desktop = false}) {
       const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
       const mode = data.mode === 'real' ? 'Real' : 'Demo';
       put(card.title, info === data ? 'EUR/USD OTC · 5s · ' + mode :
-        (info.active ? 'Current call' : 'Past call · ' + (info.result || 'not live')));
+        (info.active ? 'Current call' : 'Past call · not live'));
       put(card.side, info.side);
       put(card.time, info.time);
       card.score.hidden = !data.score;
       if (data.score) {
         put(card.wins, 'W ' + data.score.wins);
         put(card.losses, 'L ' + data.score.losses);
-        put(card.rate, data.score.rate === '—' ? '' : data.score.rate + ' est.');
+        put(card.rate, 'My rate ' + data.score.rate);
       }
       card.recall.hidden = !data.last;
       put(card.recall, viewingLast ? 'Back to live' : 'Last call');
@@ -175,10 +181,10 @@ function createFloat({change, tick, desktop = false}) {
     card = {title:node(doc,'h1','EUR/USD OTC · 5s'), side:node(doc,'strong','…'),
       time:node(doc,'span','', 'timer'), recall:node(doc,'button','Last call'),
       score:node(doc,'div','','pipScore'), wins:node(doc,'b','','win'),
-      losses:node(doc,'b','','loss'), rate:node(doc,'b','','estimate')};
+      losses:node(doc,'b','','loss'), rate:node(doc,'b','','personalRate')};
     const header = node(doc,'div','','pair');
     header.append(card.title, card.recall);
-    card.score.append(card.wins,card.losses,card.rate);
+    card.score.append(card.rate,card.wins,card.losses);
     card.score.hidden = true;
     doc.body.append(header, card.side, card.time, card.score);
     card.recall.onclick = () => {

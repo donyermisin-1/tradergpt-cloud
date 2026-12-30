@@ -16,7 +16,7 @@ let rows = [], lastID = 0, rowKey = '', moveKey = '', currentID = 0;
 let blocked = false, pageActive = tg?.isActive !== false, away = false, offline = false;
 let barPinned = false, vibration = true, glow, toastTimer, lastAccountPoll = 0, loading = false;
 let watchServerTime = 0, fullCalls = true, stageID = 0;
-let lastPaint = '', scoreKey = '', compactScore = null, expiryTimer;
+let lastPaint = '', scoreKey = '', receivedBotScore = false, expiryTimer;
 let accountMode = 'demo';
 
 if (tg) {
@@ -96,7 +96,7 @@ function showScore(score) {
   const count = v => v == null ? '—' : v.toLocaleString('en-US');
   const wins = count(s?.wins), losses = count(s?.losses);
   const rate = n ? (Math.round(1000*s.wins/n)/10).toFixed(1) + '%' : '—';
-  compactScore = s ? {wins, losses, rate} : null;
+  receivedBotScore = !!s;
   const w = wins + (s?.wins === 1 ? ' win' : ' wins'), l = losses + (s?.losses === 1 ? ' loss' : ' losses');
   for (const [id,value] of [['scoreWins',wins],['scoreLosses',losses],['scoreRate',rate]]) {
     put(id,value);
@@ -104,8 +104,6 @@ function showScore(score) {
   }
   $('scoreBtn').setAttribute('aria-label', s ? 'Signal score: ' + w + ', ' + l +
     (n ? ', estimated win rate ' + rate : ', no decisions yet') + '. Show details.' : 'Signal score unavailable');
-  put('stageWins', w);put('stageLosses', l);
-  $('stageStats').hidden = !n;
   put('scorePercent',rate);
   put('scoreDecided',n ? count(n) + ' decided' : s ? 'No decisions yet' : 'Unavailable');
   $('scoreMeter').dataset.ready = n ? 'yes' : 'no';
@@ -119,6 +117,7 @@ function showScore(score) {
   put('scoreSince',scope);
 }
 
+const journal = createJournal();
 const floating = createFloat({
   desktop:tg?.platform === 'tdesktop',
   change:() => { floatOptions(); presence(); },
@@ -154,9 +153,9 @@ function onUpdate(data) {
   draw();
 }
 
-// A device-local label for the same feed. Never restart or retime a call.
+// One market feed, two independent personal logs. Never restart or retime a call.
 function setAccountMode(mode, persist = true) {
-  if (!signedLaunch || blocked || (persist && mode === accountMode)) return;
+  if (!signedLaunch || blocked || journal.busy() || (persist && mode === accountMode)) return;
   accountMode = mode === 'real' ? 'real' : 'demo';
   const isReal = accountMode === 'real';
   const title = isReal ? 'Real' : 'Demo';
@@ -165,16 +164,18 @@ function setAccountMode(mode, persist = true) {
   $('realMode').setAttribute('aria-pressed', String(isReal));
   put('modeLabel', title.toUpperCase());
   put('modeStage', title);
+  journal.switchMode();
   if (!persist) return;
   let notice = title + ' view · Switch balances in Pocket Option.';
   try { window.localStorage.setItem(modeKey, accountMode); }
   catch { notice = title + ' view for this session only. Pocket Option is unchanged.'; }
-  toast(notice);
+  if (view!=='trades') toast(notice);
   draw();
 }
 
 function deny(status) {
   blocked = true;
+  journal.lock();
   client.stop();
   user = null;
   rows = [];
@@ -230,7 +231,7 @@ function draw(snap = client.snapshot()) {
   if (until > snap.now && Number.isFinite(until))
     expiryTimer = setTimeout(pulse, Math.ceil(until - snap.now));
   const c = snap.call;
-  if (compactScore && !snap.score && scoreKey !== 'stale') {
+  if (receivedBotScore && !snap.score && scoreKey !== 'stale') {
     // Keep confirmed totals readable after a disconnect, not an endlessly
     // pending result. An identical frame on reconnect restores the labels.
     scoreKey = 'stale';
@@ -287,16 +288,15 @@ function draw(snap = client.snapshot()) {
   put('sampleInfo', live ? (trace.length > 1 ? trace.length + ' samples' : 'Collecting') : status);
   const last = rows[0];
   const lastIsLive = current(last, snap);
-  const lastResult = lastIsLive ? '' : resultOf(last);
+  // Bot results belong in signal history only. Watching isn't a trade.
   $('lastBtn').disabled = !last;
   $('lastBtn').dataset.tone = lastIsLive ? tone(last) : 'muted';
   $('lastBtn').classList.toggle('active', lastIsLive);
   put('lastSide', last ? label(last) : 'None yet');
   put('lastTime', last ? clock(last.issued_ms) + ' UTC' : '');
   $('lastBtn').setAttribute('aria-label',last ? 'Review ' + label(last) + ' · ' + span(last) +
-    (lastIsLive ? ' · Live' : ' · Past signal ' + lastResult) : 'No signal yet');
-  $('lastFlag').dataset.result = lastResult.toLowerCase();
-  feedback('lastFlag', last ? lastIsLive ? 'Live' : lastResult || 'Past' : '');
+    (lastIsLive ? ' · Live' : ' · Past signal') : 'No signal yet');
+  feedback('lastFlag',last ? lastIsLive ? 'Live' : 'Past' : '');
   if (dialog === 'detailSheet' && selected) {
     const active = current(selected, snap);
     $('review').dataset.tone = active ? tone(selected) : 'muted';
@@ -305,11 +305,12 @@ function draw(snap = client.snapshot()) {
     put('detailResult', resultDetail(selected,active));
   }
   if (view === 'history') renderHistory(snap);
+  const personal = journal.render({live,status,call:c,accent});
   floating.render({
     id:c?.issued_ms, side: c ? label(c) : title, tone:accent,
     time:c ? ts : live ? 'Updated ' + ts : status,
-    last:last ? {side:label(last), tone:lastIsLive ? tone(last) : 'muted', time:span(last), active:lastIsLive, result:lastResult} : null,
-    mode: accountMode, score: snap.score ? compactScore : null
+    last:last ? {side:label(last), tone:lastIsLive ? tone(last) : 'muted', time:span(last), active:lastIsLive} : null,
+    mode: accountMode, score: personal
   });
   drawUser(snap.now);
 }
@@ -375,8 +376,8 @@ function drawUser(now) {
   $('watchBtn').disabled = !!saving || (!watching && !writable);
   put('testBtn', saving === 'test' ? 'Sending…' : testWait ? 'Test sent · one per minute' : 'Send test notification');
   put('pinHint', !storage ? 'Checking your Telegram settings…' :
-    pinned ? 'One private message updates while you scan.' :
-    pinWait ? 'Wait briefly before pinning again.' : 'Update one private card while you scan.');
+    pinned ? 'Your private card shows signals and your win rates.' :
+    pinWait ? 'Wait briefly before pinning again.' : 'Show signals and personal win rates on one private card.');
   put('alertText',watching ? 'Banners on' : 'Banners');
   put('alertStatus',watching ? 'On' : 'Off');
   put('watchHint',watching ? 'Active until ' + clock(watchUntil) + ' UTC · /quiet to stop.' :
@@ -400,13 +401,14 @@ async function api(path, fields = {}) {
       e.auth = r.status;
       throw e;
     }
+    if (path === 'trades' && r.status === 409) return {...await r.json(),conflict:true};
     if (!r.ok) throw Error('Settings unavailable. Try again shortly.');
     return await r.json();
   } finally { clearTimeout(token); }
 }
 
 async function account() {
-  if (loading || saving || !signedLaunch || blocked) return;
+  if (loading || saving || journal.busy() || !signedLaunch || blocked) return;
   loading = true;
   const id = version;
   lastAccountPoll = Date.now();
@@ -415,6 +417,7 @@ async function account() {
     if (id !== version || blocked) return;
     user = data.user;
     storage = !!data.storage;
+    journal.receive(data);
     if (data.server_ms >= watchServerTime) {
       watchServerTime = data.server_ms;
       watchUntil = data.watch_until_ms || 0;
@@ -422,8 +425,10 @@ async function account() {
     feedback('banner', storage ? '' : 'Saved settings unavailable. Live scanning is independent.');
   } catch (e) {
     if (id !== version || blocked) return;
+    if (e.auth) { deny(e.auth); return; }
     storage = false;
-    feedback('banner', e.auth ? e.message : 'Cannot refresh settings. Retrying automatically.');
+    journal.receive(null);
+    feedback('banner','Cannot refresh settings. Retrying automatically.');
   } finally {
     loading = false;
     draw();
@@ -431,7 +436,7 @@ async function account() {
 }
 
 async function action(kind, fields = {}) {
-  if (!signedLaunch || saving || blocked || (!storage && !(kind === 'watch' && !fields.enabled))) return;
+  if (!signedLaunch || saving || journal.busy() || blocked || (!storage && !(kind === 'watch' && !fields.enabled))) return;
   saving = kind;
   version++;
   const output = kind === 'pin' ? 'pinFeedback' : 'alertFeedback';
@@ -468,7 +473,7 @@ function setBackButton() {
 
 function navigate(name) {
   const index = tabs.findIndex(el => el.dataset.view === name);
-  if (index < 0) return;
+  if (index < 0 || !signedLaunch || blocked) return;
   hideSignal();
   view = name;
   tabs.forEach((el,i) => {
@@ -478,6 +483,7 @@ function navigate(name) {
   });
   $('tabs').style.setProperty('--index',index);
   window.scrollTo(0,0);
+  if (name==='trades' && journal.shouldRefresh()) account();
   setBackButton();
   draw();
 }
@@ -498,7 +504,11 @@ function floatOptions() {
   const opts = floating.options();
   put('floatHint', opts.help);
   $('floatBtn').hidden = !opts.supported && !opts.active;
-  $('pinBtn').disabled = $('floatBtn').disabled = opts.starting;
+  $('pinBtn').disabled = $('tradesPin').disabled = $('floatBtn').disabled = opts.starting;
+  $('tradesPin').setAttribute('aria-pressed',String(opts.active));
+  const pinTitle = opts.active ? 'Close floating signal' : 'Always on Top';
+  $('tradesPin').setAttribute('aria-label',pinTitle);
+  $('tradesPin').setAttribute('title',pinTitle);
   put('floatBtn',opts.active ? 'Close floating signal' : opts.starting ? 'Opening…' :
     opts.retry ? 'Try picture-in-picture again' : 'Open floating signal');
   put('floatLabel',opts.active ? 'Close floating signal' : opts.starting ? 'Opening…' :
@@ -561,7 +571,7 @@ function onScreen() {
 function presence() {
   if (onScreen()) {
     client.start();
-    if (Date.now() - lastAccountPoll > 10000 || !user) account();
+    if (Date.now() - lastAccountPoll > 10000 || !user || !storage) account();
   } else client.stop();
   draw();
 }
@@ -574,15 +584,17 @@ function pulse() {
     return;
   }
   if (!onScreen()) return;
+  journal.tick();
   const snap = client.snapshot();
   if (clockKey(snap) !== lastPaint) draw(snap);
   const t = Date.now();
-  if (t < lastAccountPoll || t - lastAccountPoll > (storage ? 60000 : 12000)) account();
+  if (t < lastAccountPoll || t - lastAccountPoll > (storage ? 60000 : 12000) ||
+      ((view==='trades' || barPinned || floating.active()) && journal.shouldRefresh())) account();
 }
 
 tabs.forEach(el => { el.onclick = () => navigate(el.dataset.view); });
 document.querySelectorAll('dialog .close').forEach(el => { el.onclick = closeSheet; });
-for (const id of ['pinSheet','alertSheet','detailSheet','infoSheet','scoreSheet']) {
+for (const id of ['pinSheet','alertSheet','detailSheet','infoSheet','scoreSheet','payoutSheet','tradeSheet','deleteSheet']) {
   $(id).addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });
   $(id).onclick = e => {
     if (e.target === $(id) && e.clientY < $(id).getBoundingClientRect().top) closeSheet();
@@ -607,7 +619,7 @@ for (const id of ['chartInfo','momentumCard','trendCard','alignmentCard','activi
   $(id).onclick = () => showSheet('infoSheet');
 }
 $('displayBtn').onclick = $('pinSettings').onclick = () => showSheet('pinSheet');
-for (const id of ['pinBtn','floatBtn']) {
+for (const id of ['pinBtn','tradesPin','floatBtn']) {
   $(id).addEventListener('pointerdown', () => {
     if (signedLaunch && !blocked) floating.prepare();
   });

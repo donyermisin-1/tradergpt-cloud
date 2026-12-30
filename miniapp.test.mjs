@@ -7,8 +7,8 @@ import {webcrypto} from 'node:crypto';
 
 const asset = name => readFileSync(new URL('./static/'+name,import.meta.url),'utf8');
 const html = asset('index.html');
-const js = ['float.js','live-client.js','charts.js','app.js'].map(asset).join('\n');
-const css = asset('style.css');
+const js = ['float.js','live-client.js','charts.js','journal.js','app.js'].map(asset).join('\n');
+const css = asset('style.css')+asset('journal.css');
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
 const signed = 'TEST_ONLY_TELEGRAM_DATA';
 const modePreference = 'tradergpt.otc.accountMode.v1';
@@ -21,6 +21,7 @@ function el(name) {
     classList:{toggle(k,on){ if(on) classes.add(k); else classes.delete(k); },
       add(k){classes.add(k);}, remove(k){classes.delete(k);}, contains(k){return classes.has(k);}},
     addEventListener(k,fn){events[k]=fn;}, fire(k,data={}){return events[k]?.(data);},
+    querySelector(tag){return el(tag);},cloneNode(){return el(name);},
     append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},
     setAttribute(k,v){this[k]=v;}, removeAttribute(k){delete this[k];},
     showModal(){this.open=true;},close(){this.open=false;},remove(){this.removed=true;}};
@@ -41,7 +42,54 @@ function score(patch={}) {
   return {wins:0,losses:0,ties:0,skipped:0,pending:false,scope:'total',since_ms:start-24000,...patch};
 }
 
-async function fixture({guest=false, reduced=false, pip=false, video=false, stored=false,
+function ledger(mode='demo', rows=[], pending=null, version=0) {
+  const b={mode,entries:rows.slice(0,12),pending,version:version?version.toString(16).padStart(24,'0'):'0',
+    offset:0,more:rows.length>12,win:0,loss:0,tie:0,net_cents:0};
+  rows.forEach(r=>{
+    b[r.result]++;
+    b.net_cents+=r.result==='win'?Math.floor((r.cents*r.bps+5000)/10000):r.result==='loss'?-r.cents:0;
+  });
+  return b;
+}
+
+function record(result='win',id=start-12000,side='up',cents=1000,bps=9000) {
+  return {id,side,cents,bps,result};
+}
+
+function journalFixture(demo=[],real=[]) {
+  const db={demo,real},pending={demo:null,real:null},rev={demo:1,real:1};
+  const get=mode=>ledger(mode,db[mode],pending[mode],rev[mode]);
+  return {db,pending,rev,get,
+    async serve(body,ms){
+      const {mode:m,action:a}=body;
+      if(!a)return {journals:{demo:get('demo'),real:get('real')}};
+      const prev=get(m);
+      if(a.version!==prev.version) return {status:409,book:prev,notice:'History changed.'};
+      if(a.kind==='start'){
+        assert.equal(pending[m],null);
+        pending[m]=record(null,ms,a.side,a.cents,a.bps);
+      }else if(a.kind==='confirm'||a.kind==='cancel'){
+        assert.equal(pending[m].id,a.id);
+        if(a.kind==='confirm'){
+          assert.ok(ms>=a.id+5000);
+          db[m].unshift({...pending[m],result:a.result});
+        }
+        pending[m]=null;
+      }else if(a.kind==='clear'){
+        assert.equal(a.count,db[m].length);db[m]=[];
+      }else if(a.kind==='edit'){
+        db[m].find(r=>r.id===a.id).result=a.result;
+      }else if(a.kind==='delete'){
+        db[m]=db[m].filter(r=>r.id!==a.id);
+      }else if(a.kind==='page'){
+        return {book:{...prev,offset:a.offset,entries:db[m].slice(a.offset,a.offset+12),more:a.offset+12<db[m].length}};
+      }else assert.fail(a.kind);
+      rev[m]++;
+      return {book:get(m)};
+    }};
+}
+
+async function fixture({guest=false, log=journalFixture(), reduced=false, pip=false, video=false, stored=false,
   saved=new Map(), noLocalStorage=false,
   failure=0,http=false,storage=true,embed=false,gesture=true,webkit=false,manualHandoff=false,platform='web'}={}) {
   let ms=start,mono=0,nowTimer=0,latest=frame(),trackStopped=false;
@@ -49,6 +97,7 @@ async function fixture({guest=false, reduced=false, pip=false, video=false, stor
   if(stored) saved.set('tradergpt.otc.pin.v1','1');
   const nodes=Object.fromEntries(ids.map(id=>[id,el(id)]));
   for(const [,tag] of html.matchAll(/<([a-z][^<>]+\bid="[^"]+"[^<>]*)>/gi)) {
+    if(/\sdisabled(?:\s|$)/.test(tag))nodes[tag.match(/\bid="([^"]+)"/)[1]].disabled=true;
     if(/\shidden(?:\s|$)/.test(tag))nodes[tag.match(/\bid="([^"]+)"/)[1]].hidden=true;
   }
   const tabs=[...html.matchAll(/data-view="([^"]+)"/g)].map(m=>({...el('tab'),dataset:{view:m[1]}}));
@@ -117,6 +166,11 @@ async function fixture({guest=false, reduced=false, pip=false, video=false, stor
       assert.equal(body.initData,signed);
       if(failure)return {ok:false,status:failure};
       if(path==='/api/live')return {ok:true,json:async()=>structuredClone(latest)};
+      if(path==='/api/me'||path==='/api/trades'){
+        const data=await log.serve(body,ms);
+        return {ok:!data.status,status:data.status||200,json:async()=>structuredClone({ok:true,user,storage,
+          server_ms:ms,watch_until_ms:latest.watch_until_ms,...data})};
+      }
       if(path==='/api/pin')user.pinned=body.enabled;
       if(path==='/api/test')user.test_after=ms/1000+60;
       if(path==='/api/watch')latest.watch_until_ms=body.enabled?ms+300000:null;
@@ -125,7 +179,7 @@ async function fixture({guest=false, reduced=false, pip=false, video=false, stor
     }});
   runInContext(js,ctx);
   await flush();
-  const out={ctx,n:nodes,tabs,win,doc,pop,haptic,events,sockets,saved,calls,paint,ink,
+  const out={ctx,n:nodes,tabs,log,win,doc,pop,haptic,events,sockets,saved,calls,paint,ink,
     advance(t){ms+=t;mono+=t;},wallJump(t){ms+=t;},tick(){intervals[0]?.();},
     open(){sockets.at(-1).onopen();},
     reply(data=latest){sockets.at(-1).reply(data);},
@@ -282,13 +336,14 @@ test('last signal, selected call and History all resolve without a new signal or
   const settlement={...frame(0,start+5100),held_ms:5100,history:undefined,
     score:score({wins:1}),last_result:{...call(1),result:'win',offset_ms:-190}};
   f.reply(settlement);
-  assert.equal(n.lastFlag.textContent,'Win');
-  assert.equal(n.lastFlag.dataset.result,'win');
+  assert.equal(n.lastFlag.textContent,'Past');
+  assert.equal(n.myWins.textContent,'0');
   assert.equal(n.detailState.textContent,'Past call · not live');
   assert.match(n.detailResult.textContent,/Win.*190 ms before/);
   assert.equal(n.scoreRate.textContent,'100.0%');
   assert.equal(n.outlook.textContent,'Analyzing…');
-  assert.ok(f.paint.some(t=>/Past:.*HIGHER.*Win/.test(t)));
+  assert.ok(f.paint.some(t=>/Past:.*HIGHER/.test(t)));
+  assert.ok(!f.paint.some(t=>/Past:.*(Win|Loss)/.test(t)));
   n.backToLive.onclick();n.historyBtn.onclick();
   const row=n.historyList.children[0].children[0];
   assert.equal(row.children[2].textContent,'Win');
@@ -305,7 +360,8 @@ test('wins, losses, ties, skips, stale scores and disconnected storage are not c
     f.reply({...data,score:score({losses:3,ties:1,skipped:2,scope:'session'})});
     n.lastBtn.onclick();
     assert.ok(n.detailResult.textContent.includes(word));
-    assert.equal(n.lastFlag.dataset.result,result);
+    assert.equal(n.lastFlag.textContent,'Past');
+    assert.equal(n.detailResult.dataset.result,result);
     assert.equal(n.scoreRate.textContent,'0.0%');
     assert.match(n.scoreSince.textContent,/session only/);
     n.backToLive.onclick();
@@ -314,8 +370,8 @@ test('wins, losses, ties, skips, stale scores and disconnected storage are not c
   assert.equal(n.scoreWins.textContent,'12,345');
   assert.equal(n.scoreLosses.textContent,'12,345');
   assert.equal(n.scoreRate.textContent,'50.0%');
-  assert.equal(n.stageStats.hidden,false);
-  assert.equal(n.stageWins.textContent,'12,345 wins');
+  assert.equal(n.stageStats.hidden,true);
+  assert.equal(n.stageWins.textContent,'0 W');
   assert.match(n.scoreSince.textContent,/sync unavailable/i);
   for(const broken of [undefined,score({wins:-1}),score({losses:'30'}),score({since_ms:1e20}),score({scope:'wrong'})]){
     f.reply({...frame(),score:broken});
@@ -326,31 +382,33 @@ test('wins, losses, ties, skips, stale scores and disconnected storage are not c
   }
 });
 
-test('both floating surfaces follow the score without reopening or fabricating trades',async()=>{
-  const first={...frame(0),score:score({wins:8,losses:12})};
-  const next={...frame(0),score:score({wins:9,losses:12})};
-  const f=await fixture({pip:true});
-  f.reply(first);
-  await f.n.pinBtn.onclick();
-  const strip=f.pop.document.body.children[3];
-  assert.equal(strip.hidden,false);
-  assert.deepEqual(strip.children.map(x=>x.textContent),['W 8','L 12','40.0% est.']);
-  f.reply(next);
-  assert.deepEqual(strip.children.map(x=>x.textContent),['W 9','L 12','42.9% est.']);
-  f.reply(frame(0));
-  assert.ok(strip.hidden);
-  await f.n.pinBtn.onclick();
-
-  const g=await fixture({platform:'tdesktop',video:true});
-  g.reply(first);
-  await g.n.pinBtn.onclick();
-  const video=g.doc.pictureInPictureElement;
-  assert.ok(g.paint.includes('W 8') && g.paint.includes('L 12'));
-  g.reply(next);
-  assert.ok(g.paint.includes('W 9'));
-  assert.ok(g.ink.every(p=>p.y>100 && p.y<=340));
-  assert.equal(g.doc.pictureInPictureElement,video);
-  await g.n.pinBtn.onclick();
+test('both floating surfaces show MY selected win percentage, never the global market score',async()=>{
+  for(const video of [false,true]){
+    const log=journalFixture([record('win'),record('win',start-22000),record('loss',start-32000),record('tie',start-42000)],
+      [record('loss')]);
+    const f=await fixture({video,pip:!video,platform:video?'tdesktop':'web',log,stored:true});
+    f.reply({...frame(0),score:score({wins:8,losses:12})});
+    await f.n.pinBtn.onclick();
+    const strip=f.pop.document.body.children[3];
+    assert.equal(f.n.topRate.textContent,'66.7%');
+    const before=f.doc.pictureInPictureElement;
+    if(video){
+      assert.ok(f.paint.includes('W 2') && f.paint.includes('L 1'));
+      assert.ok(!f.paint.includes('W 8'));
+      assert.ok(f.ink.some(p=>p.s==='My rate 66.7%'&&p.x<60&&p.y>300));
+      assert.ok(f.ink.every(p=>p.y>100&&p.y<=340));
+    }else{
+      assert.equal(strip.hidden,false);
+      assert.deepEqual(strip.children.map(x=>x.textContent),['My rate 66.7%','W 2','L 1']);
+    }
+    f.n.realMode.onclick();
+    f.reply({...frame(0),score:score({wins:123,losses:12})});
+    assert.equal(f.n.topRate.textContent,'0.0%');
+    assert.equal(f.doc.pictureInPictureElement,before);
+    if(video) assert.ok(f.paint.includes('My rate 0.0%'));
+    else assert.deepEqual(strip.children.map(x=>x.textContent),['My rate 0.0%','W 0','L 1']);
+    await f.n.pinBtn.onclick();
+  }
 });
 
 test('disconnecting does not leave a pending score stuck on screen',async()=>{
@@ -524,7 +582,7 @@ test('Mini App pin, chat pin, test and banner consent are separate actions',asyn
   assert.equal(f.calls.at(-1).path,'/api/pin');
   assert.equal(f.calls.at(-1).body.enabled,true);
   f.events.back();
-  f.tabs[2].onclick();
+  f.tabs[3].onclick();
   assert.equal(n.topBar.hidden,false);
   n.topJump.onclick();
   assert.equal(n['view-signals'].hidden,false);
@@ -651,11 +709,11 @@ test('large calls do not take over other tabs or sheets and can be turned off lo
   assert.equal(n.infoSheet.open,true);
   f.reply();
   assert.equal(n.signalStage.hidden,true);
-  f.events.back();f.tabs[1].onclick();
+  f.events.back();f.tabs[2].onclick();
   f.advance(5000);
   f.reply({...frame(-1,start+5000),held_ms:5000});
   assert.equal(n.signalStage.hidden,true);
-  f.tabs[2].onclick();
+  f.tabs[3].onclick();
   n.fullCalls.checked=false;n.fullCalls.onchange();
   assert.equal(f.saved.get('tradergpt.otc.largeCards.v1'),'0');
   f.tabs[0].onclick();
@@ -743,6 +801,83 @@ test('a hung or closed window request recovers; late success cannot create a gho
       assert.equal(f.n.pinMark.hidden,true);
     }
   }
+});
+
+test('wrong totals, duplicate rows and missing entries cannot invent a personal loss',async()=>{
+  const valid=ledger('demo',[record('win')],null,1);
+  for (const demo of [
+    {...valid,loss:1,win:0},{...valid,net_cents:-1000},{...valid,entries:[]},
+    {...valid,entries:[...valid.entries,...valid.entries],win:2,net_cents:1800}
+  ]) {
+    const log=journalFixture();
+    log.serve=async()=>({journals:{demo,real:ledger('real')}});
+    const f=await fixture({log}),n=f.n;
+    n.myTradeBtn.onclick();
+    assert.equal(n.stripLosses.textContent,'—');
+    assert.ok(n.tradeDown.disabled);
+    assert.ok(!n.retryJournal.hidden);
+    assert.equal(writes(f).length,0);
+  }
+});
+
+test('a full personal history stays readable, and deletion makes room without dropping old rows',async()=>{
+  const records=Array.from({length:10000},(_,i)=>record('win',start-(i+1)*5001));
+  const f=await fixture({log:journalFixture(records)}),n=f.n;
+  n.myTradeBtn.onclick();
+  assert.equal(n.myWins.textContent,'10,000');
+  assert.equal(n.myRate.textContent,'100.0%');
+  assert.match(n.journalNotice.textContent,/full/);
+  assert.ok(n.tradeUp.disabled);
+  await n.tradeDown.onclick();
+  assert.equal(writes(f).length,0);
+  n.journalList.children[0].children[1].onclick();
+  await n.eraseTrades.onclick();
+  assert.equal(n.myWins.textContent,'9,999');
+  assert.ok(!n.tradeUp.disabled);
+  assert.equal(f.log.db.demo.at(-1).id,start-10000*5001);
+});
+
+test('an overlapping account refresh cannot reverse a win or repeat a lost save',async()=>{
+  const log=journalFixture();
+  const f=await fixture({log,stored:true}),n=f.n;
+  n.myTradeBtn.onclick();
+  await n.tradeDown.onclick();
+  const original=log.serve;
+  let release;
+  log.serve=async(b,t)=>{
+    const result=await original(b,t);
+    if(!b.action && !release) await new Promise(resolve=>{release=resolve;});
+    if(b.action?.kind==='confirm')throw Error('lost acknowledgement');
+    return result;
+  };
+  f.advance(11000);f.tick();await flush();
+  assert.equal(typeof release,'function');
+  await n.resultWin.onclick();
+  release();await flush();
+  assert.ok(n.resultLoss.disabled);
+  f.tick();await flush();
+  assert.equal(n.myRate.textContent,'100.0%');
+  assert.equal(n.topRate.textContent,'100.0%');
+  assert.equal(n.myLosses.textContent,'0');
+  assert.equal(n.tradePending.hidden,true);
+  assert.equal(writes(f).length,2);
+  assert.equal(log.db.demo.length,1);
+});
+
+test('failed save stays unconfirmed, never auto-retries and leaves the original pending row intact',async()=>{
+  const log=journalFixture(),f=await fixture({log}),n=f.n;
+  n.myTradeBtn.onclick();
+  await n.tradeUp.onclick();
+  const original=log.serve;
+  log.serve=async(b,t)=>b.action?.kind==='confirm'?{status:503}:original(b,t);
+  f.advance(5100);f.tick();await n.resultLoss.onclick();
+  assert.match(n.journalNotice.textContent,/Save not confirmed/);
+  assert.ok(!n.tradePending.hidden);
+  assert.equal(n.myLosses.textContent,'0');
+  f.advance(15000);f.tick();await flush();
+  assert.equal(writes(f).length,2);
+  assert.equal(n.myRate.textContent,'—');
+  assert.ok(!n.resultWin.disabled);
 });
 
 test('WebKit presentation and a frozen document release local media and viewing leases',async()=>{
@@ -920,7 +1055,8 @@ test('Telegram Desktop goes straight to native video and keeps text below the or
   f.reply({...frame(null,start+4000),held_ms:1470});
   f.advance(1500);
   f.reply({...frame(-1,start+5500),held_ms:1470});
-  assert.equal(f.paint.slice(-2)[0],'↘ LOWER');
+  assert.equal(f.paint.slice(-3)[0],'↘ LOWER');
+  assert.equal(f.paint.at(-1),'My rate —');
   assert.equal(f.calls.some(r=>r.path!=='/api/me'),false);
   await n.pinBtn.onclick();
   assert.equal(f.sockets[0].closed,true);
@@ -943,5 +1079,251 @@ test('Telegram Desktop keeps a document option if native video is missing or dec
     assert.equal(f.pop.document.body.children[1].textContent,'Analyzing…');
     await f.n.pinBtn.onclick();
     assert.ok(f.pop.closed);
+  }
+});
+
+const writes = f => f.calls.filter(r => r.path==='/api/trades' && r.body.action.kind!=='page');
+const rowBtn = (f,i=0) => f.n.journalList.children[i].children[0];
+
+test('personal log stays empty when watching HIGHER/LOWER through losses, expiry, pins and reconnect',async()=>{
+  const f=await fixture({video:true}),n=f.n;
+  f.reply({...frame(-1),score:score({wins:4500,losses:2103})});
+  assert.ok(n.stageStats.hidden);
+  f.advance(5200);f.tick();
+  f.reply({...frame(0,start+5200),held_ms:5200,score:score({losses:2104}),
+    last_result:{...call(-1),result:'loss',offset_ms:0}});
+  n.myTradeBtn.onclick();
+  assert.equal(n['view-trades'].hidden,false);
+  assert.equal(n.tradeUp.disabled,false);
+  assert.equal(n.tradeDot.hidden,true);
+  assert.equal(n.myWins.textContent,'0');
+  assert.equal(n.myLosses.textContent,'0');
+  assert.equal(n.topRate.textContent,'—');
+  assert.equal(n.myNet.textContent,'$0.00');
+  assert.equal(n.clearTrades.disabled,true);
+  assert.equal(n.journalList.hidden,true);
+  assert.equal(n.scoreLosses.textContent,'2,104');
+  await n.tradesPin.onclick();
+  f.doc.hidden=true;f.doc.fire('visibilitychange');f.advance(20_000);f.tick();
+  f.doc.hidden=false;f.doc.fire('visibilitychange');await flush();
+  assert.ok(f.paint.includes('My rate —'));
+  assert.equal(n.stripLosses.textContent,'0');
+  assert.equal(writes(f).length,0);
+  await n.tradesPin.onclick();
+});
+
+test('two taps cannot create duplicates; only a user-confirmed result at 5s counts',async()=>{
+  const f=await fixture(),n=f.n;
+  f.tabs[1].onclick();
+  n.tradeStake.value='451';n.tradeStake.oninput();
+  assert.equal(n.tradeReturn.textContent,'+90% ($856.90)');
+  const a=n.tradeUp.onclick();
+  await n.tradeDown.onclick();
+  await a;
+  assert.equal(writes(f).length,1);
+  const {action,...who}=writes(f)[0].body;
+  assert.equal(who.initData,signed);
+  assert.equal(who.mode,'demo');
+  assert.equal(action.kind,'start');
+  assert.equal(action.side,'up');
+  assert.equal(action.cents,45100);
+  assert.equal(action.bps,9000);
+  assert.match(action.request_id,/^[a-f0-9]{24}$/);
+  assert.equal(n.tradeEntry.hidden,true);
+  assert.equal(n.tradePending.hidden,false);
+  assert.equal(n.tradeDot.hidden,false);
+  assert.equal(n.myWins.textContent,'0');
+  f.advance(4999);f.tick();
+  assert.equal(n.resultWin.disabled,true);
+  await n.resultLoss.onclick();
+  assert.equal(writes(f).length,1);
+  f.advance(1);f.tick();
+  assert.equal(n.resultWin.disabled,false);
+  assert.equal(n.pendingTime.textContent,'00:00');
+  assert.equal(n.myLosses.textContent,'0');
+  f.advance(300_000);f.tick();await flush();
+  assert.equal(n.myRate.textContent,'—');
+  assert.equal(n.tradePending.hidden,false);
+  const first=n.resultWin.onclick();
+  await n.resultLoss.onclick();
+  await first;
+  assert.equal(writes(f).length,2);
+  assert.equal(n.myWins.textContent,'1');
+  assert.equal(n.stripWins.textContent,'1');
+  assert.equal(n.myNet.textContent,'+$405.90');
+  assert.equal(n.topRate.textContent,'100.0%');
+  assert.equal(n.journalList.children.length,1);
+  assert.equal(n.tradeDot.hidden,true);
+  f.tabs[0].onclick();
+  f.reply({...frame(1,start+305000),held_ms:305000,score:score({losses:95})});
+  assert.equal(n.stageRate.textContent,'100.0%');
+  assert.equal(n.stageWins.textContent,'1 W');
+  assert.equal(n.stageLosses.textContent,'0 L');
+  assert.equal(n.stripLosses.textContent,'0');
+  assert.equal(writes(f).length,2);
+});
+
+test('confirm, edit, delete one, cancel clear and clear recalculate only the chosen mode, including PiP',async()=>{
+  const log=journalFixture([record('loss'),record('win',start-24000,'down')],[record('win')]);
+  const f=await fixture({log,pip:true}),n=f.n;
+  n.myTradeBtn.onclick();
+  await n.tradesPin.onclick();
+  const compact=f.pop.document.body.children[3].children;
+  assert.equal(compact[0].textContent,'My rate 50.0%');
+  assert.equal(n.myNet.textContent,'−$1.00');
+  rowBtn(f).onclick();
+  assert.ok(n.tradeSheet.open);
+  n.editTie.onclick();
+  await n.saveTrade.onclick();
+  assert.equal(n.myNet.textContent,'+$9.00');
+  assert.equal(n.myTies.textContent,'1');
+  assert.equal(n.myRate.textContent,'100.0%');
+  assert.equal(compact[0].textContent,'My rate 100.0%');
+  rowBtn(f,1).onclick();n.removeTrade.onclick();
+  assert.ok(n.deleteSheet.open);
+  assert.match(n.deleteMessage.textContent,/DOWN/);
+  n.keepTrades.onclick();
+  await n.eraseTrades.onclick();
+  assert.equal(writes(f).length,1);
+  rowBtn(f,1).onclick();n.removeTrade.onclick();
+  await n.eraseTrades.onclick();
+  assert.equal(n.myRate.textContent,'—');
+  assert.equal(n.myTies.textContent,'1');
+  assert.equal(n.myNet.textContent,'$0.00');
+  assert.equal(n.journalList.children.length,1);
+  assert.equal(compact[0].textContent,'My rate —');
+  await n.tradeDown.onclick();
+  n.clearTrades.onclick();assert.match(n.deleteMessage.textContent,/pending trade stays/);
+  n.keepTrades.onclick();
+  assert.equal(n.myTies.textContent,'1');
+  n.clearTrades.onclick();await n.eraseTrades.onclick();
+  assert.equal(n.myTies.textContent,'0');
+  assert.equal(n.journalList.hidden,true);
+  assert.equal(n.tradeDot.hidden,false);
+  n.tradeReal.onclick();
+  assert.equal(n.topRate.textContent,'100.0%');
+  assert.equal(n.myWins.textContent,'1');
+  assert.equal(n.tradeDot.hidden,true);
+  n.tradeDemo.onclick();
+  n.discardTrade.onclick();
+  await n.eraseTrades.onclick();
+  assert.equal(n.tradePending.hidden,true);
+  assert.equal(n.myWins.textContent,'0');
+  assert.equal(n.myLosses.textContent,'0');
+  assert.deepEqual(writes(f).map(c=>c.body.action.kind),['edit','delete','start','clear','cancel']);
+  await n.tradesPin.onclick();
+});
+
+test('a pending trade survives re-opening; only the selected journal changes; ties never count in percentage',async()=>{
+  const log=journalFixture();
+  const a=await fixture({log});
+  a.n.myTradeBtn.onclick();
+  await a.n.tradeDown.onclick();
+  const f=await fixture({log}),n=f.n;
+  n.myTradeBtn.onclick();
+  f.advance(5100);f.tick();
+  assert.equal(n.myStripHint.textContent,'Confirm');
+  assert.equal(n.myNet.textContent,'$0.00');
+  n.tradeReal.onclick();assert.equal(n.tradePending.hidden,true);
+  await n.tradeUp.onclick();
+  f.advance(5000);f.tick();
+  await n.resultTie.onclick();
+  assert.equal(n.myRate.textContent,'—');
+  assert.equal(n.myTies.textContent,'1');
+  n.tradeDemo.onclick();
+  await n.resultLoss.onclick();
+  assert.equal(n.myNet.textContent,'−$10.00');
+  assert.equal(n.myRate.textContent,'0.0%');
+  assert.equal(n.myTies.textContent,'0');
+  const g=await fixture({log});
+  assert.equal(g.n.stripRate.textContent,'0.0%');
+  g.n.realMode.onclick();
+  assert.equal(g.n.stripRate.textContent,'—');
+  assert.equal(g.n.myTies.textContent,'1');
+  assert.ok(![...f.saved.values()].some(x=>String(x).includes('loss')));
+});
+
+test('payout and stake use decimal cents, never guess a result or accept malformed values',async()=>{
+  const f=await fixture(),n=f.n;
+  n.myTradeBtn.onclick();
+  n.stakePlus.onclick();assert.equal(n.tradeStake.value,'11');
+  n.stakeMinus.onclick();assert.equal(n.tradeStake.value,'10');
+  for(const invalid of ['0','-1',' ','x','0.004','1e4','100000.01','1.2.3']){
+    n.tradeStake.value=invalid;n.tradeStake.oninput();assert.equal(n.tradeUp.disabled,true);
+    await n.tradeUp.onclick();
+  }
+  assert.equal(writes(f).length,0);
+  n.tradeStake.value='2,75';n.tradeStake.oninput();
+  n.payoutLine.onclick();
+  n.payoutValue.value='100.01';n.payoutValue.oninput();
+  assert.ok(n.applyPayout.disabled);
+  n.payoutValue.value='87.5';n.payoutValue.oninput();
+  n.applyPayout.onclick();
+  assert.equal(n.tradeReturn.textContent,'+87.50% ($5.16)');
+  n.tradeReal.onclick();
+  assert.equal(n.tradeReturn.textContent,'+90% ($19.00)');
+  n.tradeDemo.onclick();
+  await n.tradeUp.onclick();
+  f.advance(5000);f.tick();
+  await n.resultWin.onclick();
+  assert.equal(n.myNet.textContent,'+$2.41');
+  assert.equal(f.log.db.demo[0].bps,8750);
+});
+
+test('pagination can delete the oldest trade and returns to the new first page',async()=>{
+  const demo=Array.from({length:13},(_,i)=>record(i===12?'loss':'win',start-(i+1)*10000));
+  const f=await fixture({log:journalFixture(demo)}),n=f.n;
+  n.myTradeBtn.onclick();
+  assert.equal(n.journalList.children.length,12);
+  await n.tradeNext.onclick();
+  assert.equal(n.journalList.children.length,1);
+  assert.equal(n.tradeNext.disabled,true);
+  assert.equal(n.tradePrev.disabled,false);
+  const direct=n.journalList.children[0].children[1];assert.match(direct['aria-label'],/Delete.*loss/);
+  direct.onclick();assert.ok(n.deleteSheet.open);await n.eraseTrades.onclick();
+  assert.equal(writes(f)[0].body.action.id,start-130000);
+  assert.equal(n.tradePages.hidden,true);
+  assert.equal(n.myLosses.textContent,'0');
+  assert.equal(n.journalList.children.length,12);
+});
+
+test('stale clear is refused and a saved trade survives a lost reply without a duplicate',async()=>{
+  const log=journalFixture([record('win')]);
+  const f=await fixture({log}),n=f.n;
+  n.myTradeBtn.onclick();
+  n.clearTrades.onclick();
+  log.db.demo.unshift(record('loss',start-6000));log.rev.demo++;
+  await n.eraseTrades.onclick();
+  assert.equal(n.myRate.textContent,'50.0%');
+  assert.match(n.journalNotice.textContent,/changed/);
+  const original=log.serve;
+  log.serve=async(b,t)=>{
+    const res=await original(b,t);
+    if(b.action?.kind==='confirm')throw Error('reply lost after commit');
+    return res;
+  };
+  await n.tradeUp.onclick();
+  f.advance(5000);f.tick();await n.resultWin.onclick();
+  assert.equal(n.myWins.textContent,'2');
+  assert.equal(n.myLosses.textContent,'1');
+  assert.equal(n.tradePending.hidden,true);
+  assert.equal(writes(f).filter(c=>c.body.action.kind==='confirm').length,1);
+});
+
+test('storage outage, logged-out session and malformed journal stay read-only even with a live bot score',async()=>{
+  const broken=journalFixture();
+  broken.serve=async()=>({journals:{demo:{...ledger(),win:-1},real:ledger('real')}});
+  for(const options of [{guest:true},{storage:false},{log:broken}]){
+    const f=await fixture(options),n=f.n;
+    if(!options.guest) f.reply({...frame(),score:score({wins:599,losses:310})});
+    n.myTradeBtn.onclick();
+    await n.tradeDown.onclick();
+    assert.equal(writes(f).length,0);
+    assert.ok(n.tradeDown.disabled);
+    if(!options.guest){
+      assert.equal(n.myWins.textContent,'—');
+      assert.equal(n.myLosses.textContent,'—');
+      assert.equal(n.scoreWins.textContent,'599');
+    }
   }
 });

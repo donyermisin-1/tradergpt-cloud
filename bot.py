@@ -17,6 +17,7 @@ from activity import (PENDING_TIMEOUT, PIN_INTERVAL, TEST_INTERVAL, account, car
 from live import BANNER_GAP, Live
 from deployment import PUBLIC_URL
 import market
+import journal
 from vault import Vault, derive, StorageError
 
 # Never log Telegram HTTP URLs: the token appears in the path.
@@ -34,17 +35,20 @@ COMMANDS = {
     "app": "Open the live scanner",
     "test": "Send one test notification",
     "settings": "Banner and pin settings",
-    "stats": "5s signal wins, losses and estimated win rate",
+    "stats": "My confirmed trades and win rate · Demo / Real",
+    "signalscore": "Bot signal estimates, not your trades",
     "stop": "Stop banners and unpin the chat card",
     "help": "How it works",
     "privacy": "Privacy policy",
     "terms": "Terms of service",
-    "delete": "Delete your saved settings"
+    "delete": "Delete your settings and both trade histories"
 }
 HELP = ("EUR/USD OTC only · Pocket Option · 5 seconds\n"
         "Open the scanner to start. Render analyzes fresh prices continuously while you’re using it. "
         "Each HIGHER or LOWER call lasts five seconds from its issue time. "
         "Mixed or missing prices give no call. No broker login, extra software or order placement.\n\n"
+        "Use My trades to log UP or DOWN. After five seconds, enter Win, Loss or Tie. "
+        "Tap a trade to correct or delete it. Clear history resets only the selected mode.\n\n"
         "Always on Top uses picture-in-picture if your Telegram client supports it. "
         "If not, use /watch for temporary Telegram banners when switching apps. "
         "The in-app bar and /pin stay inside Telegram. "
@@ -62,7 +66,7 @@ def menu(watching=False):
     return {"inline_keyboard": [
         [app_button()],
         [{"text": "Latest call", "callback_data": "menu:signals"},
-         {"text": "Score", "callback_data": "menu:stats"},
+         {"text": "My stats", "callback_data": "menu:stats"},
          {"text": "History", "callback_data": "menu:history"}],
         [watch, {"text": "Help", "callback_data": "menu:help"}]
     ]}
@@ -376,7 +380,8 @@ class Bot:
             await self.vault.change(finish)
 
     def card(self, chat):
-        return card_text(self.live.snapshot(chat), active=chat in self.live.active())
+        text = card_text(self.live.snapshot(chat), active=chat in self.live.active())
+        return text + journal.pin_text(self.vault.state["users"].get(chat, {}))
 
     async def save_limit(self):
         def update(s):
@@ -483,12 +488,18 @@ class Bot:
                 return
             action = text[1:].split("@", 1)[0].split(" ", 1)[0].lower()
 
+        # A legacy /delete message used to clear only settings. Never quietly
+        # delete a personal ledger when the user meant to reset the bot.
+        erase_all = action == "delete" and (message.get("text") or "").strip().lower().split()[1:] == ["all"]
+
         def apply(s):
             if uid in s["updates"]:
                 return False, None
             s["updates"] = (s["updates"] + [uid])[-128:]
             mid = None
             if action == "delete":
+                if not erase_all and s["users"].get(chat, {}).get(journal.KEY):
+                    return True, "confirm-journals"
                 mid = s["users"].pop(chat, {}).get("pin_id")
             elif action in ("start", "stop"):
                 mid = set_subscription(s, chat, action == "start", self.clock())
@@ -500,14 +511,21 @@ class Bot:
             # A settings outage must not lock viewers out of the Render scanner.
             if action in ("quiet", "delete", "stop"):
                 self.live.watch(chat, False)
-            if action in ("start", "app", "menu", "signals", "history", "help", "quiet", "stats"):
-                text = (score_text(self.live.snapshot(chat)) if action == "stats" else
+            if action in ("start", "app", "menu", "signals", "history", "help", "quiet", "stats", "signalscore"):
+                text = (score_text(self.live.snapshot(chat)) if action == "signalscore" else
+                        "Your trade history is unavailable. Please try /stats again shortly." if action == "stats" else
                         "EUR/USD OTC · 5s\nSaved settings are unavailable. The live scanner works independently.")
                 await self.telegram("sendMessage", chat_id=chat, text=text,
                     reply_markup=app_markup())
                 return
             raise
         if not fresh:
+            return
+        if mid == "confirm-journals":
+            await self.telegram("sendMessage", chat_id=chat, text=(
+                "To delete all settings, pending entries and both trade histories permanently, "
+                "send /delete all. To remove one trade or clear just one mode, use My trades in the Mini App."),
+                reply_markup=app_markup())
             return
         if action in ("stop", "delete", "quiet"):
             self.live.watch(chat, False)
@@ -540,6 +558,8 @@ class Bot:
         elif action in ("watch", "quiet", "pin", "unpin"):
             text = notice
         elif action == "stats":
+            text = journal.stats_text(user)
+        elif action == "signalscore":
             text = (score_text(view) + "\n\nCurrent Render session\n"
                     f"Price samples: {view['samples']:,} · Checks: {view['checks']:,} · "
                     f"Signals: {view['signals']:,}")
@@ -553,7 +573,7 @@ class Bot:
         elif action == "help":
             text = HELP
         elif action == "delete":
-            text = "Saved account settings deleted. Close any open scanner to end viewing."
+            text = "Settings and both trade histories deleted. Close any open scanner to end viewing."
         elif action == "stop":
             text = "Banners stopped and the chat card disabled. Close the Mini App to finish scanning."
         else:
@@ -562,7 +582,8 @@ class Bot:
                     "and keeps checking as new prices arrive.\n\n"
                     "Try Always on Top if Telegram supports picture-in-picture, or /pin for a live chat card. "
                     "/watch enables temporary Telegram banners when you switch apps.\n"
-                    "Use /stats for estimated wins and losses. Signals only, not broker trades.")
+                    "My trades logs a direction without placing an order. After 5s, confirm Win, Loss or Tie. "
+                    "Use /stats for your results, /signalscore for bot estimates.")
         if not removed:
             text += "\nIf a card is still pinned, unpin it manually in Telegram."
         await self.telegram("sendMessage", chat_id=chat, text=text, reply_markup=menu(watching))

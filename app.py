@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from activity import account, profile, set_subscription
 from bot import Bot, validate_init_data
 import market
+import journal
 from deployment import PUBLIC_URL, RELEASE, SCAN_SHA256
 from vault import StorageError
 
@@ -63,7 +64,7 @@ async def headers(request: Request, call_next):
 
 @app.exception_handler(StorageError)
 async def unavailable(request, error):
-    return JSONResponse({"detail": "Subscription store temporarily unavailable"}, status_code=503)
+    return JSONResponse({"detail": "Saved data temporarily unavailable"}, status_code=503)
 
 
 @app.get("/")
@@ -148,7 +149,7 @@ async def health(request: Request):
             "algorithm": "rolling-5s", "on_demand": True, "scanning": active,
             "phase": view["phase"] if active else "idle",
             "samples": view["samples"], "checks": view["checks"], "signals": view["signals"],
-            "score_tracking": True,
+            "score_tracking": True, "manual_journal": True,
             "decided": live.window.counts["wins"] + live.window.counts["losses"],
             "ties": live.window.counts["ties"], "skipped": live.window.counts["skipped"],
             "feed_live": active and view["phase"] in ("scanning", "signal"),
@@ -191,8 +192,44 @@ async def me(request: Request, body: Auth):
     chat, name = authenticate(bot, body)
     with suppress(StorageError):
         await bot.vault.read()
+    user = bot.vault.state["users"].get(chat, {})
+    # Never return personal records through the public health or live feed paths.
+    books = {mode: journal.view(user, mode) for mode in journal.MODES} if bot.vault.ready else None
+    info["server_ms"] = int(bot.clock() * 1000)
     return {"user": user_view(bot, chat, name), "read_only": False, "storage": bot.vault.ready,
-            "watch_until_ms": bot.live.watch_until(chat), **info}
+            "watch_until_ms": bot.live.watch_until(chat), "journals": books, **info}
+
+
+class TradeRequest(Auth):
+    mode: journal.Mode
+    action: journal.Action
+
+
+@app.post("/api/trades")
+async def personal_trades(request: Request, body: TradeRequest):
+    bot = request.app.state.bot
+    chat, _ = authenticate(bot, body)
+    at = int(bot.clock() * 1000)
+    old_rate = journal.pin_text(bot.vault.state["users"].get(chat, {}))
+    try:
+        if isinstance(body.action, journal.Page):
+            state = await bot.vault.read()
+            book = journal.page(state["users"].get(chat, {}), body.mode, body.action)
+        else:
+            book = await bot.vault.change(lambda state: journal.apply(
+                state, chat, body.mode, body.action, at))
+    except journal.Refused as error:
+        # A second device, old dialog or delayed request must never overwrite
+        # a newer result. Give this signed owner a current copy for review.
+        state = await bot.vault.read(force=True)
+        book = journal.view(state["users"].get(chat, {}), body.mode)
+        return JSONResponse({"book": book, "notice": error.notice,
+                             "server_ms": int(bot.clock() * 1000)}, status_code=409)
+    user = bot.vault.state["users"].get(chat, {})
+    if (body.action.kind in ("confirm", "edit", "clear", "delete")
+            and user.get("pin_id") and journal.pin_text(user) != old_rate):
+        bot.live.refresh_card(chat)
+    return {"book": book, "server_ms": int(bot.clock() * 1000)}
 
 
 class Poll(Auth):

@@ -19,6 +19,7 @@ from starlette.websockets import WebSocketDisconnect
 from bot import Bot, validate_init_data
 from deployment import CLOCK_URL, PUBLIC_URL
 import market
+import journal
 from vault import StorageError
 
 TOKEN = "test-only"
@@ -49,8 +50,8 @@ def status(now=NOW):
     return dict(ok=True, symbol=market.INSTRUMENT, broker=market.BROKER, status="LIVE", updated=now - 1)
 
 
-def auth(now=NOW):
-    fields = dict(user=json.dumps({"id": int(CHAT), "first_name": "Test"}), auth_date=str(now))
+def auth(now=NOW, chat=CHAT):
+    fields = dict(user=json.dumps({"id": int(chat), "first_name": "Test"}), auth_date=str(now))
     check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
     secret = hmac.digest(b"WebAppData", TOKEN.encode(), "sha256")
     fields["hash"] = hmac.digest(secret, check.encode(), "sha256").hex()
@@ -414,7 +415,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(s["pending"])
         self.assertNotIn("side",json.dumps(cold.vault.state[cold.live.score.key]))
         self.assertNotIn("price",json.dumps(cold.vault.state[cold.live.score.key]))
-        await cold.receive(message("/stats"))
+        await cold.receive(message("/signalscore"))
         body = self.net.posted[-1][1]["text"]
         self.assertIn("50.0% (2 decided)",body)
         self.assertIn("Ties: 1 · Skipped: 1",body)
@@ -471,7 +472,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         await live.score.writer
         self.assertEqual(live.score.view()["scope"],"session")
         self.assertEqual(live.score.view()["wins"],1)
-        await self.bot.receive(message("/stats"))
+        await self.bot.receive(message("/signalscore"))
         self.assertIn("This Render session only",self.net.posted[-1][1]["text"])
         self.net.store_down = False
         self.finish_call(live,1,-1)
@@ -869,6 +870,247 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.bot.webhook_key, TOKEN)
 
 
+class JournalTests(unittest.TestCase):
+    def setUp(self):
+        self.net = Services()
+        self.bot = self.net.bot()
+        app.app.state.bot = self.bot
+        self.client = TestClient(app.app)
+        self.nonce = 0
+
+    def tearDown(self):
+        self.client.close()
+        asyncio.run(self.net.client.aclose())
+
+    def book(self, mode="demo", who=CHAT):
+        return self.client.post("/api/me", json={"initData": auth(self.net.now, who)}).json()["journals"][mode]
+
+    def command(self, kind, mode="demo", who=CHAT, **fields):
+        self.nonce += 1
+        args = {"kind": kind, "version": self.book(mode, who)["version"]}
+        if kind != "page":
+            args["request_id"] = f"{self.nonce:024x}"
+        return {"initData": auth(self.net.now, who), "mode": mode, "action": {**args, **fields}}
+
+    def request(self, data, status=200):
+        res = self.client.post("/api/trades", json=data)
+        self.assertEqual(res.status_code, status, res.text[:300])
+        return res.json().get("book")
+
+    def start(self, mode="demo", who=CHAT, cents=1000, bps=9000, side="up"):
+        return self.request(self.command("start", mode, who, side=side, cents=cents, bps=bps))["pending"]["id"]
+
+    def confirm(self, result, mode="demo", who=CHAT, **fields):
+        i = self.start(mode, who, **fields)
+        self.net.now += 5
+        return self.request(self.command("confirm", mode, who, id=i, result=result))
+
+    def test_idle_taps_and_unrelated_signals_never_book_results(self):
+        fresh = self.book()
+        self.assertFalse(self.bot.vault.state["users"])
+        w = self.bot.live.window
+        move(w)
+        for i in range(1,6):
+            w.accept(point((NOW+i)*1000, -i))
+        self.assertEqual(w.counts["losses"], 1)
+        self.assertEqual(self.book(), fresh)
+        trade = self.start()
+        self.request(self.command("confirm", id=trade, result="loss"),409)
+        self.request(self.command("edit", id=trade, result="loss"),409)
+        self.request(self.command("start", side="down", cents=200, bps=9200),409)
+        self.net.now += 300
+        w.clear("idle","")
+        app.app.state.bot = self.net.bot()
+        after = self.book()
+        self.assertEqual(after["pending"]["id"], trade)
+        self.assertEqual((after["win"], after["loss"], after["net_cents"], after["entries"]),(0,0,0,[]))
+        self.request(self.command("cancel", id=trade))
+        self.assertIsNone(self.book()["pending"])
+        self.assertEqual(self.net.candle_requests, 0)
+        self.assertFalse(self.net.posted)
+
+    def test_actual_confirmations_result_corrections_and_individual_delete(self):
+        a = self.confirm("win", cents=45100)
+        self.assertEqual(a["net_cents"],40590)
+        b = self.confirm("loss", side="down", cents=250)
+        c = self.confirm("tie", cents=983)
+        self.assertEqual((c["win"],c["loss"],c["tie"],c["net_cents"]),(1,1,1,40340))
+        self.assertIsNone(c["pending"])
+        self.assertEqual([x["result"] for x in c["entries"]],["tie","loss","win"])
+        middle = b["entries"][0]["id"]
+        fixed = self.request(self.command("edit", id=middle, result="win"))
+        self.assertEqual((fixed["win"],fixed["loss"],fixed["tie"],fixed["net_cents"]),(2,0,1,40815))
+        self.assertEqual(len(fixed["entries"]), 3)
+        latest = self.request(self.command("delete", id=middle))
+        self.assertEqual(latest["entries"],[c["entries"][0],a["entries"][0]])
+        self.assertEqual(latest["net_cents"],40590)
+        self.request(self.command("delete", id=middle),409)
+        self.request(self.command("confirm",id=middle,result="loss"),409)
+        self.assertEqual(self.book(),latest)
+
+    def test_two_accounts_and_both_modes_never_share_history_or_pending(self):
+        other = "8598271"
+        demo = self.confirm("loss")
+        real = self.confirm("win","real",cents=10000)
+        foreign = self.confirm("win",who=other,cents=900)
+        later = self.start("demo")
+        self.request(self.command("delete",id=foreign["entries"][0]["id"]),409)
+        self.request(self.command("clear",count=2),409)
+        clear = self.request(self.command("clear",count=1))
+        self.assertEqual(clear["pending"]["id"],later)
+        self.assertEqual([clear[k] for k in ("win","loss","tie","net_cents")],[0,0,0,0])
+        self.assertFalse(clear["entries"])
+        self.assertNotEqual(clear["version"],demo["version"])
+        self.assertEqual(self.book("real"),real)
+        self.assertEqual(self.book(who=other),foreign)
+        self.request(self.command("cancel",id=later))
+        self.assertIsNone(self.book()["pending"])
+        self.assertEqual(len(self.bot.vault.state["users"]),2)
+        self.assertFalse(self.bot.live.active())
+
+    def test_retries_after_lost_reply_and_stale_dialog_cannot_write_again(self):
+        begin = self.command("start",side="down",cents=799,bps=8075)
+        first = self.request(begin)
+        self.assertEqual(self.request(begin),first)
+        i = first["pending"]["id"]
+        self.net.now += 5
+        finish = self.command("confirm",id=i,result="win")
+        stale = self.command("confirm",id=i,result="loss")
+        a = self.request(finish)
+        self.assertEqual(self.request(finish),a)
+        self.assertEqual(self.request(stale,409),a)
+        self.assertEqual((a["win"],a["loss"],len(a["entries"])),(1,0,1))
+        clear = self.command("clear",count=1)
+        self.confirm("loss")
+        self.request(clear,409)
+        zero = self.request(self.command("clear",count=2))
+        self.assertEqual(self.request(finish,409),zero)
+        self.assertEqual(self.request(begin,409),zero)
+        self.assertEqual(self.book(),zero)
+
+    def test_journal_actions_strictly_validate_scope_and_amounts(self):
+        ok = self.command("start",side="up",cents=1000,bps=9000)
+        for key,value in (("chat",CHAT),("mode","both"),("owner","1"),("version","0")):
+            self.request({**ok,key:value},422)
+        for key,val in (("cents",0),("cents",True),("cents",5.5),("cents","12"),("cents",10_000_001),
+                        ("bps",-1),("bps",10_001),("bps",True),("side","HIGHER"),("result","loss"),
+                        ("id",NOW*1000),("version","bad"),("request_id","1"),("profit",1),("kind","order")):
+            self.request({**ok,"action":{**ok["action"],key:val}},422)
+        for kind in ("confirm","edit"):
+            self.request(self.command(kind,id=NOW*1000,result="auto"),422)
+        self.request(self.command("clear"),422)
+        self.request(self.command("clear", count=0),422)
+        for bad in ("",auth(NOW-3601),"not-signed"):
+            self.request({**ok,"initData":bad},401)
+        self.bot.allowed = {"1"}
+        self.request(ok,403)
+        self.assertFalse(self.bot.vault.state["users"])
+
+    def test_private_history_is_not_in_live_data_guest_endpoints_or_banners(self):
+        own = self.confirm("win", cents=87401)
+        self.assertNotIn("87401", self.net.doc["ciphertext"])
+        self.assertNotIn("journals_v1", self.net.doc["ciphertext"])
+        me = self.client.post("/api/me", json={"initData":auth()}).json()
+        self.assertNotIn("last_request",json.dumps(me))
+        self.assertNotIn("journals_v1",json.dumps(me))
+        for public in (self.client.get("/health").json(),
+                       self.client.post("/api/me",json={}).json(),
+                       self.bot.live.snapshot(CHAT),me["user"]):
+            self.assertNotIn("journals",public)
+            self.assertNotIn(own["version"],json.dumps(public))
+            self.assertNotIn("87401",json.dumps(public))
+        self.assertFalse(self.net.posted)
+        self.assertFalse(self.bot.live.active())
+
+    def test_my_stats_is_not_the_shared_score_and_delete_needs_confirmation(self):
+        self.confirm("win",cents=58600)
+        self.confirm("loss")
+        self.confirm("tie")
+        self.confirm("loss","real")
+        asyncio.run(self.bot.receive(message("/stats",71)))
+        body = self.net.posted[-1][1]["text"]
+        self.assertIn("Demo · Win rate: 50.0%",body)
+        self.assertIn("Real · Win rate: 0.0%",body)
+        self.assertNotIn("586",body)
+        self.assertIn("Demo 50.0% · Real 0.0%",self.bot.card(CHAT))
+        self.assertNotIn("My win rate",self.bot.card("123"))
+        asyncio.run(self.bot.receive(message("/delete",72)))
+        self.assertIn("/delete all",self.net.posted[-1][1]["text"])
+        self.assertEqual(self.book()["loss"],1)
+        asyncio.run(self.bot.receive(message("/delete all",73)))
+        self.assertNotIn(CHAT,self.bot.vault.state["users"])
+        self.assertFalse(self.book()["entries"] or self.book("real")["entries"])
+
+    def test_journal_no_silent_overflow_no_mutation_when_storage_is_down(self):
+        self.confirm("win")
+        with patch.object(journal,"START_BUDGET",0):
+            self.request(self.command("start", side="down", cents=200, bps=9200),409)
+        begin = self.command("start", side="down", cents=100, bps=8700)
+        self.net.store_down = True
+        self.request(begin,503)
+        self.assertIsNone(self.client.post("/api/me",json={"initData":auth()}).json()["journals"])
+        self.assertNotIn("100.0%",self.net.doc["ciphertext"])
+        self.net.store_down = False
+        self.assertIsNone(self.book()["pending"])
+        self.assertEqual(self.book()["win"],1)
+        self.request(self.command("clear",count=1))
+        self.assertFalse(self.book()["entries"])
+
+    def test_paged_history_can_delete_an_old_trade_not_just_the_most_recent(self):
+        first = self.confirm("loss")["entries"][0]
+        for _ in range(journal.PAGE_SIZE):
+            self.confirm("win",cents=1,bps=5000)
+        self.assertEqual(self.book()["net_cents"],journal.PAGE_SIZE - 1000)
+        self.assertTrue(self.book()["more"])
+        page = self.command("page",offset=journal.PAGE_SIZE)
+        result = self.request(page)
+        self.assertEqual(result["entries"],[first])
+        self.assertFalse(result["more"])
+        new = self.request(self.command("delete",id=first["id"]))
+        self.assertEqual((new["loss"],new["net_cents"],new["more"]),(0,journal.PAGE_SIZE,False))
+        self.request(page,409)
+        app.app.state.bot = self.net.bot()
+        self.assertEqual(self.book(),new)
+
+    def test_only_the_owners_requested_pin_refreshes_on_win_rate_changes(self):
+        with patch.object(self.bot.live, "refresh_card") as refresh:
+            self.confirm("loss")
+            refresh.assert_not_called()
+            asyncio.run(self.bot.set_pin(CHAT, True))
+            self.net.posted.clear()
+            self.confirm("win")
+            refresh.assert_called_once_with(CHAT)
+            self.confirm("tie")
+            refresh.assert_called_once_with(CHAT)
+            self.assertIn("Demo 50.0%",self.bot.card(CHAT))
+            self.request(self.command("clear",count=3))
+            self.assertEqual(refresh.call_count,2)
+            self.assertNotIn("50.0%",self.bot.card(CHAT))
+            self.assertFalse(self.bot.live.active())
+        async def edit_existing():
+            self.bot.live.refresh_card(CHAT)
+            await asyncio.gather(*self.bot.live._listeners)
+        asyncio.run(edit_existing())
+        self.assertEqual([name for name,_ in self.net.posted],["editMessageText"])
+        self.assertEqual(self.net.posted[0][1]["chat_id"],CHAT)
+        self.assertNotIn("My win rate",self.net.posted[0][1]["text"])
+        self.assertEqual(self.net.candle_requests,0)
+
+    def test_simultaneous_workers_compare_per_user_versions(self):
+        # Both server instances load the same old ledger; only one result wins.
+        row = self.start()
+        self.net.now += 5
+        good = self.command("confirm", id=row, result="win")
+        late = self.command("confirm", id=row, result="loss")
+        other = self.net.bot()
+        asyncio.run(other.vault.read())
+        good_book = self.request(good)
+        app.app.state.bot = other
+        self.assertEqual(self.request(late,409),good_book)
+        self.assertEqual(self.book(),good_book)
+        self.assertEqual(self.book()["loss"],0)
+
+
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.net = Services()
@@ -1034,7 +1276,7 @@ class ApiTests(unittest.TestCase):
 
     def test_pages(self):
         for path in ("/", "/app", "/static/app.js", "/static/style.css", "/static/float.js", "/static/live-client.js", "/static/charts.js",
-                     "/static/inter-latin.woff2", "/static/inter-OFL.txt", "/terms", "/privacy"):
+                     "/static/journal.js", "/static/journal.css", "/static/inter-latin.woff2", "/static/inter-OFL.txt", "/terms", "/privacy"):
             self.assertEqual(self.client.get(path).status_code, 200)
 
 

@@ -193,6 +193,11 @@ class Live:
         self._listeners.add(task)
         task.add_done_callback(self._listeners.discard)
 
+    def refresh_card(self, chat):
+        """Request an existing private card edit; never start a feed or a banner."""
+        if self.dispatch and not self.closed:
+            self._spawn(self.dispatch(set(), {chat}))
+
     async def _prices(self):
         failures = 0
         while self.active() and not self.closed:

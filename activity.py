@@ -37,14 +37,13 @@ def card_text(view, *, active=True):
     if rows:
         last = rows[0]
         day = datetime.fromtimestamp(last["issued_ms"] / 1000, timezone.utc).strftime("%d %b")
-        result = " · " + last["result"].title() if last.get("result") else ""
-        status += f"\n\nPrevious call · {day}{result}\n{label(last['side'])} · {span(last)}\nNot a new signal."
+        status += f"\n\nPrevious call · {day}\n{label(last['side'])} · {span(last)}\nNot a new signal."
     return f"{heading}\n{status}"
 
 
 def history_text(view):
     rows = view["history"][:8]
-    lines = ["EUR/USD OTC · 5s · Recent signals"]
+    lines = ["EUR/USD OTC · 5s · Bot estimates, not your trades"]
     for call in rows:
         day = datetime.fromtimestamp(call["issued_ms"] / 1000, timezone.utc).strftime("%d %b")
         state = "Active" if call == view["call"] else "Past"
@@ -68,7 +67,7 @@ def score_text(view):
         since = datetime.fromtimestamp(s["since_ms"] / 1000, timezone.utc)
         period += since.strftime(" · since %d %b %Y %H:%M UTC")
     pending = " · 1 pending" if s["pending"] else ""
-    return (f"EUR/USD OTC · 5s · Signal score\n{period}\n\n"
+    return (f"EUR/USD OTC · 5s · Bot signal estimates\n{period}\n\n"
             f"🟢 Win: {s['wins']:,}    🔴 Loss: {s['losses']:,}\n"
             f"Estimated win rate: {rate} ({n:,} decided)\n"
             f"Ties: {s['ties']:,} · Skipped: {s['skipped']:,}{pending}\n\n"

@@ -106,7 +106,7 @@ button:disabled,.switchRow input:disabled+.switch{opacity:.55;cursor:default}
 .modeSwitch button[aria-pressed=true]{color:#1c1207;font-weight:760}
 .modeSwitch button:focus-visible{outline-offset:0}
 
-/* A shared signal score, independent of Demo/Real and broker balances. */
+/* Personal trade summary on Scanner. Bot estimates are scoped to History. */
 .scoreStrip{display:grid;position:relative;grid-template-columns:1fr 1fr 1.12fr;align-items:center;width:100%;
   min-height:clamp(49px,calc(var(--height) * .081),68px);padding:5px 12px 7px 4px;border-radius:0 0 16px 16px;color:var(--gold);
   background:radial-gradient(ellipse 32% 130% at 15% 100%,#2bfa9710,transparent),radial-gradient(ellipse 30% 130% at 47% 100%,#ff534715,transparent),#02020242}
@@ -288,8 +288,8 @@ body.showingCall #view-signals>:not(.actions) *,body.showingCall #view-signals>:
 .segments:before{inset:4px auto 4px 4px;width:calc((100% - 8px)/3);border-radius:10px;background:#2b2116;box-shadow:inset 0 0 0 1px #efb15839}
 .segments button{font-size:13px;font-weight:590;color:var(--dim);min-height:38px}
 .segments [aria-pressed=true]{color:var(--bright)}
-.tabs{position:fixed;bottom:0;left:0;right:0;z-index:20;margin:auto;width:min(100%,var(--width));padding:0 10px var(--bottom);background:#000000fa;backdrop-filter:blur(18px);border-top:1px solid #ffffff0d}
-.tabs:before{width:calc((100% - 20px)/3);top:-1px;left:10px;height:2px;background:linear-gradient(to right,transparent 31%,var(--gold) 43% 57%,transparent 69%);filter:drop-shadow(0 2px 5px #f7ce778c)}
+.tabs{grid-template-columns:repeat(4,minmax(0,1fr));position:fixed;bottom:0;left:0;right:0;z-index:20;margin:auto;width:min(100%,var(--width));padding:0 10px var(--bottom);background:#000000fa;backdrop-filter:blur(18px);border-top:1px solid #ffffff0d}
+.tabs:before{width:calc((100% - 20px)/4);top:-1px;left:10px;height:2px;background:linear-gradient(to right,transparent 31%,var(--gold) 43% 57%,transparent 69%);filter:drop-shadow(0 2px 5px #f7ce778c)}
 .tabs button{display:flex;align-items:center;flex-direction:column;gap:4px;justify-content:center;min-height:calc(var(--nav) - 1px);color:#9e9b98;font-size:10.8px;font-weight:530}
 .tabs .icon{width:21px;height:21px;transition:transform .32s var(--spring)}
 .tabs [aria-current]{color:var(--bright)}
@@ -364,9 +364,24 @@ dialog .switchRow{padding:17px 0;border-bottom:1px solid var(--hair)}
 .pip .pair button{font-size:clamp(10px,3.8vw,13px);font-weight:630;border:1px solid #f2c57f38;border-radius:9px;color:var(--gold);background:#ffdc8909;padding:6px 9px}
 .pip .pair button:focus-visible{outline-offset:1px}
 .pipScore{display:flex;align-items:center;gap:12px;font-size:clamp(10px,4vw,14px);line-height:1.2;white-space:nowrap}
-.pipScore .estimate{margin-left:auto;color:var(--gold)}
-@media(max-height:145px){.pipScore{display:none}}
-@media(max-width:250px){.pipScore .estimate{display:none}}
+.pipScore .personalRate{margin-right:auto;color:var(--gold)}
+@media(max-height:145px){
+  .pip{gap:3px;padding-block:4px}
+  .pip strong{font-size:clamp(15px,min(11vw,25vh),35px)}
+  .pip .pair button{padding-block:3px}
+  .pipScore{line-height:1.05;font-size:clamp(10px,9vh,13px)}
+}
+@media(max-width:250px){
+  .pipScore{gap:6px}
+  .pip .pair button{font-size:10px;padding:3px 4px;white-space:nowrap}
+}
+@media(max-height:96px){
+  .pip{display:grid;grid-template-columns:1fr auto;align-content:center;gap:3px 8px;padding:3px 8px}
+  .pip .pair{display:none}
+  .pip .timer{font-size:10px}
+  .pipScore{grid-column:1/-1}
+}
+@media(max-width:186px){.pipScore b:not(.personalRate){display:none}}
 
 @keyframes enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes drop{from{opacity:0;transform:translateY(-16px)}}

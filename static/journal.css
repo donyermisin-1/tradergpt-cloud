@@ -1,0 +1,224 @@
+/* Personal log. Keep the primary scanner compact and move estimates into History. */
+.personalStrip{grid-template-columns:1.04fr .83fr .83fr 1.05fr;padding-inline:5px 8px;
+  background:radial-gradient(ellipse 29% 160% at 39% 100%,#2bfa970f,transparent),
+  radial-gradient(ellipse 29% 140% at 63% 100%,#ff534711,transparent),#02020242}
+.scoreStrip>.personalTitle{font-size:clamp(11px,3.2vw,13px);line-height:1.3;letter-spacing:-.25px;font-weight:690;color:var(--bright)}
+.personalTitle small{color:var(--gold);line-height:1.1;letter-spacing:.5px}
+.personalStrip b{font-size:clamp(18px,5.6vw,24px)}
+.personalStrip #stripRate[data-long=yes]{font-size:clamp(16px,5.25vw,23px)}
+.personalStrip #stripRate[data-long=yes]:not(:empty){letter-spacing:-.6px}
+#myTradeBtn:focus-visible{outline-offset:-3px}
+#myStripHint{display:flex;align-items:center;text-transform:none;font-weight:550;font-size:11px}
+#myStripHint .icon{width:12px;height:12px}
+#tradeTab{position:relative}
+#tradeDot{display:block;position:absolute;top:15%;left:calc(50% + 10px);width:7px;height:7px;border-radius:50%;background:#ffbf54;box-shadow:0 0 8px #f4a73180,0 0 0 2px #090705}
+.botScores{border-radius:16px;border:1px solid var(--line);overflow:hidden;background:var(--panel)}
+.botScores>span{display:block;text-align:center;padding:8px 8px 6px;font-size:12px;color:#ccc3b8}
+.botScores .scoreStrip{background:#070707}
+.stageStats>span:first-child,.stageStats>span:last-child{color:var(--bright)}
+.stageStats>span+span{border-left:1px solid #ffffff20;margin-left:8px;padding-left:8px}
+#topJump .topRate{margin-left:auto;text-align:center}
+#topRate{color:#ffda8b;font-size:14px;letter-spacing:-.35px}
+#topJump small{font-size:11px}
+#topJump{gap:7px}
+#topJump .topClock{margin-left:6px;min-width:69px}
+#topJump .topRate small{font-size:10px}
+
+#view-trades{gap:0;--success:#74f8ae;--danger:#ff7979;
+  --edge:clamp(15px,4.2vw,22px);font-variant-numeric:tabular-nums}
+.journalHead{justify-content:space-between;margin-bottom:12px;gap:7px}
+.journalHead h2{flex:1;letter-spacing:-.85px}
+.journalHead .modeSwitch{margin:0}
+#tradesPin,#tradeOptions{width:38px;height:38px;flex-shrink:0;border:1px solid #ffffff18;background:linear-gradient(#1b1b1f,#111114);border-radius:12px;color:#e6ded5}
+#tradesPin[aria-pressed=true]{color:var(--gold);border-color:#b28240;background:#281a0b}
+#tradesPin .icon,#tradeOptions .icon{width:18px;height:18px;stroke-width:1.9}
+#ledgerCard{
+  background:radial-gradient(120% 62% at 50% -23%,#30232a65,transparent 95%),linear-gradient(148deg,#111014 3%,#09090c 68%,#0d0c10);
+  border:1px solid #343037;box-shadow:inset 0 1px 0 #ffffff08,0 8px 20px #00000028;
+  padding:var(--edge);border-radius:21px}
+.ledgerHead,.tradeRateRow,.tradeNet,.stakeEntry,.tradeFoot,.pendingTop,.payoutField,.eraseActions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ledgerPair{flex:1}
+.ledgerPair h3{font-size:18px;color:#fff4db;letter-spacing:-.35px;white-space:nowrap;line-height:1.25;font-weight:760}
+.ledgerPair h3 span{color:#f9dfb7}
+.ledgerMeta{display:flex;align-items:center;gap:8px;margin-top:4px;font-size:10px;color:#d4ced2;text-transform:uppercase;letter-spacing:.48px;line-height:1.5;font-weight:570}
+.feedLight{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:9px;color:#bdbcc4;background:#ffffff0b;font-size:9px;white-space:nowrap;line-height:1.4;font-weight:720}
+.feedLight:before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%;box-shadow:0 0 5px currentColor}
+.feedLight.live{background:#ff405226;color:#ff7179}
+.feedLight.live:before{animation:breathe 3s ease-in-out infinite}
+#tradeTicker{text-align:right;display:grid;align-content:center;gap:2px}
+#tradeTicker small{font-size:10.5px;color:#b1adb6}
+#tradeSignal{color:var(--accent);font-weight:720;letter-spacing:-.25px;white-space:nowrap;font-size:14px}
+.tradeDigits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;position:relative;margin:clamp(9px,2vh,18px) calc(-1*var(--edge)) 0;
+  background:radial-gradient(ellipse 34% 72% at 25% 52%,#0b8d5617,transparent),radial-gradient(ellipse 34% 72% at 75% 52%,#e8354815,transparent)}
+.tradeDigits:before{content:"";width:1px;height:68%;position:absolute;left:50%;background:linear-gradient(#ffffff00,#ffffff2b,#ffffff00)}
+.tradeDigits>div{text-align:center;padding:5px}
+.tradeDigits b{font-size:clamp(34px,10.8vw,47px);display:block;font-weight:680;line-height:1.13;letter-spacing:-1.5px}
+.tradeDigits .win{color:var(--success);text-shadow:0 1px 19px #3ee47b38}
+.tradeDigits .loss{color:var(--danger);text-shadow:0 1px 19px #f02d483b}
+.tradeDigits span{color:#e6e3e3;font-size:11.5px;text-shadow:none;text-transform:uppercase;font-weight:570;letter-spacing:1.1px;display:block;margin:4px 0 0}
+.tradeRateRow{gap:12px;padding:12px 0 14px;border-bottom:1px solid #ffffff12;font-size:12px;color:#b8b4bc}
+.tradeRateRow>div{white-space:nowrap}
+.tradeRateRow b{font-size:13px;font-weight:680;color:#f4ede7;margin-left:2px}
+#myRate{color:var(--bright)}
+.rateTrack{flex:1;background:#2c292e;height:5px;overflow:hidden;border-radius:12px}
+.rateTrack[data-ready=true]{background:#ff6570}
+.rateTrack i{display:block;width:var(--win,0%);background:var(--success);height:100%;transition:width .34s var(--ease)}
+.tradeNet{padding:14px 0 13px;font-size:15px;font-weight:630;letter-spacing:-.3px}
+.tradeNet small{color:#aaa4ac;font-size:11px;margin-left:5px}
+.tradeNet b{color:#faf5eb;font-size:clamp(21px,6.6vw,29px);font-weight:680;letter-spacing:-.8px;line-height:1.18}
+.tradeNet b[data-tone=up]{color:var(--success)}
+.tradeNet b[data-tone=down]{color:var(--danger)}
+.tradeNet b[data-long=true]{font-size:clamp(16px,5vw,22px)}
+.stakeEntry{padding:6px;border-radius:16px;background:#070709;border:1px solid #29272e;box-shadow:inset 0 1px 5px #000}
+.stakeEntry button{width:43px;min-height:42px;border-radius:11px;background:linear-gradient(#25252b,#1a1a1f);font-size:25px;line-height:1;flex-shrink:0;
+  font-weight:530;box-shadow:inset 0 1px 0 #ffffff0f;color:#f6f1f1}
+.stakeAmount,.payoutField>span:last-child{display:flex;align-items:center;justify-content:center;gap:2px;min-width:0}
+.stakeAmount{flex:1;cursor:text;font-size:22px;font-weight:680;line-height:1.2}
+.stakeAmount:focus-within{color:var(--bright)}
+.stakeAmount input,.payoutField input{min-width:0;display:block;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:inherit;letter-spacing:-.25px;
+  font-variant-numeric:tabular-nums;padding:3px 0;caret-color:var(--gold);border-radius:0}
+.stakeAmount input{width:calc(var(--chars,2ch) + 1px);text-align:left;max-width:90%}
+.stakeEntry:focus-within,.payoutField>span:focus-within{border-color:var(--gold)}
+.stakeAmount input[aria-invalid=true]{color:var(--red)}
+#payoutLine{display:flex;justify-content:center;align-items:center;width:100%;min-height:43px;color:var(--success);font-size:14px;font-weight:620;letter-spacing:-.25px;gap:6px;border-radius:10px}
+#payoutLine .icon{width:13px;height:13px;opacity:.8}
+#payoutLine[data-invalid=true]{color:var(--red)}
+.tradePairButtons,.outcomes{display:grid;gap:10px;grid-template-columns:1fr 1fr}
+.outcomes{grid-template-columns:1fr 1fr 1fr;gap:8px}
+.tradePairButtons button,.outcomes button{border-radius:13px;display:flex;align-items:center;justify-content:center;gap:6px;min-height:51px;line-height:1.2;
+  color:#fff;font-size:17px;font-weight:750;letter-spacing:.12px;border:1px solid #ffffff20;box-shadow:inset 0 1px 0 #ffffff26,0 4px 14px #0005;text-shadow:0 1px 3px #0003}
+.tradePairButtons .icon{width:20px;height:20px;stroke-width:2.6}
+.logUp{background:linear-gradient(125deg,#00963e,#06af4d)}
+.logDown{background:linear-gradient(125deg,#eb2532,#d91c28)}
+.logTie{background:linear-gradient(125deg,#302e32,#29272b)}
+.logDown .icon{transform:rotate(180deg)}
+.tradeFoot{padding-top:12px;line-height:1.15}
+.tradeFoot strong{display:flex;align-items:center;gap:5px;font-weight:660;font-size:14px}
+.tradeFoot .icon{width:15px;height:15px;color:#d3c7b9}
+.tradeFoot small{font-size:11.5px}
+.journalGuide{color:#b0aaae;font-size:12.5px;text-align:center;line-height:1.45;text-wrap:pretty;padding:12px 10px 0}
+.pendingTop{background:#09090b;border-radius:13px;padding:10px 14px;border:1px solid #2e2c32}
+.pendingTop strong{color:var(--accent);font-size:17px;display:block}
+.pendingTop small{display:block;font-size:11.5px}
+.pendingTop b{font-size:24px;letter-spacing:-.8px;color:var(--bright)}
+#tradeProgress{height:3px;background:#282222;border-radius:8px;margin:6px 6px 0;overflow:hidden}
+#tradeProgress i{display:block;width:var(--elapsed);height:100%;background:var(--gold);transition:width .12s linear}
+#tradePending[data-ready=true] #tradeProgress i{background:var(--success)}
+#pendingPrompt{font-size:13px;color:#f5eee7;font-weight:560;text-align:center;margin:12px 0}
+.discardTrade{display:block;padding:13px 10px 0;margin:auto;font-size:12px;color:#bfbab9;min-height:35px}
+#journalNotice{font-size:12px;line-height:1.5;font-weight:510;color:var(--bright);background:#ffda910c;border:1px solid #ffda9126;border-radius:10px;margin-top:12px;padding:8px 10px;text-align:center}
+
+/* Confirmation history and explicit edit/delete dialogs. */
+#tradeHistory{margin-top:10px}
+#tradeHistory .sectionHead{min-height:47px}
+#tradeCount{color:#a09ca2;font-size:12px;font-weight:520;margin-left:4px}
+#clearTrades{display:inline-flex;align-items:center;gap:5px;min-height:40px;color:#ff958f;font-size:12px;font-weight:560}
+#clearTrades .icon{width:15px;height:15px}
+#noTrades{display:grid;gap:4px;place-content:center;text-align:center;background:#09090b;border:1px dashed #302d32;border-radius:14px;padding:16px 10px}
+#noTradesTitle{font-size:13px;font-weight:610}
+#noTradesHint{font-size:12px}
+.journalList{padding:0;overflow:hidden;list-style:none;background:#0d0c0f}
+.journalList li{display:flex;align-items:center}
+.journalList li+li{border-top:1px solid #ffffff0f}
+.tradeRow{flex:1;min-width:0;padding:14px;display:grid;grid-template-columns:auto auto 1fr;align-items:center;text-align:left;gap:5px 9px}
+.tradeRow:focus-visible{outline-offset:-3px}
+.entryDir{font-size:14px;font-weight:680;line-height:1.3}
+.entryDir[data-side=up]{color:#96ebbd}
+.entryDir[data-side=down]{color:#ffa099}
+.tradeRow .tag{justify-self:start;line-height:1.5;font-size:9.5px}
+.entryPL{text-align:right;font-size:14.5px}
+.entryTime,.entryTerms{font-size:11.5px;white-space:nowrap}
+.entryTime{grid-column:1/3;grid-row:2}
+.entryTerms{grid-column:3;grid-row:2;text-align:right}
+.deleteEntry{width:44px;min-height:48px;display:grid;place-items:center;position:relative;color:#ef9996;flex-shrink:0;border-radius:12px;margin-right:3px}
+.deleteEntry:before{content:"";position:absolute;left:0;top:17%;bottom:17%;width:1px;background:var(--hair)}
+.deleteEntry .icon{width:17px;height:17px}
+.deleteEntry:not(:disabled):hover{background:#ff453412;color:#ffafa4}
+.pagers{margin-top:11px;justify-content:space-between}
+.pagers .btn{min-height:40px;padding:6px 14px;font-size:12px}
+.payoutField{padding:13px;margin:16px 0;background:#0c0c0d;border-radius:14px;border:1px solid var(--hair);font-size:14px;font-weight:600}
+.payoutField>span:last-child{border:1px solid #67502f;color:#ffe4a6;background:#030303;padding:5px 12px;font-size:18px;border-radius:10px;gap:3px}
+.payoutField input{width:6ch;text-align:right}
+#payoutExample{color:var(--bright)}
+.tinyInfo{font-size:12px;margin-top:13px}
+#rowTime{margin:6px 0 13px}
+.editTitle{margin:17px 0 10px}
+.outcomes button{font-size:15px;min-height:46px}
+.edits button[aria-pressed=false]{background:#151416;color:#beb9b3;border-color:#ffffff10;box-shadow:none}
+.edits button[aria-pressed=true]{box-shadow:0 0 0 1px #0a0909,0 0 0 2px #f6cb97}
+.danger{color:#ff9691;background:#39171a;border:1px solid #6f2c2e}
+.eraseActions{margin-top:18px}
+.eraseActions button{flex:1;min-width:0}
+#deleteMessage{font-size:14px;color:#dfd8d2}
+@media(max-width:380px) {
+  #topJump .icon{display:none}
+  #topJump small{font-size:10.5px}
+  #topJump .topClock{margin-left:0;min-width:62px}
+  #topJump #topSide,#topJump #topTime{font-size:14px}
+  #modeLabel{font-size:9px;margin:0}
+  .journalHead h2{font-size:21px}
+  .tradeRow{padding:12px 9px;gap:4px 5px}
+  .deleteEntry{width:40px;margin-right:1px}
+  .entryDir{font-size:13px}
+  .tradeRow .tag{padding:2px 4px;font-size:9px}
+  .tradeRow small{font-size:10.5px}
+  .ledgerPair h3{font-size:16px}
+  .ledgerHead{gap:7px}.ledgerMeta{gap:5px}
+  #tradeOptions{width:34px;height:34px}
+  .ledgerMeta,.feedLight{font-size:9px}
+  #tradeSignal{font-size:13px}
+  #myNet[data-long=true]{font-size:16px}
+}
+@media(max-width:337px){
+  .tradeNet small{display:none}
+  .tradeRateRow{gap:8px;font-size:11px}
+  .journalHead h2{font-size:19px}
+  .ledgerMeta{letter-spacing:.16px}
+  #tradeSignal{font-size:12px}
+  .journalGuide{font-size:11.5px}
+  .scoreStrip>.personalTitle{font-size:10.5px}
+  .tradeRow small{font-size:9.7px}
+  .tradeRow{padding-inline:8px}
+  .entryDir{font-size:12px}
+  .deleteEntry{width:36px}
+  .tradeRow .entryPL{font-size:13px}
+  #topJump{gap:4px}
+  #topJump small{font-size:9.5px}
+  #topJump #topRate{font-size:12px}
+  #tradeStake{font-size:19px}
+}
+@media(max-height:700px){
+  #view-trades{--edge:14px}
+  .journalHead{margin-bottom:9px}
+  .journalHead h2{font-size:21px}
+  .tradeDigits{margin-top:9px}
+  .tradeDigits b{font-size:35px}
+  .tradeDigits span{font-size:10px;margin-top:2px}
+  .tradeRateRow{padding:8px 0 11px}
+  .tradeNet{padding:11px 0}
+  .stakeEntry{padding:4px}
+  .stakeEntry button{min-height:38px;width:38px}
+  #payoutLine{min-height:37px}
+  .tradePairButtons button{min-height:47px;font-size:16px}
+  .tradeFoot{padding-top:10px}
+  .journalGuide{padding-top:9px}
+  #tradeHistory{margin-top:6px}
+  #tradeHistory .sectionHead{min-height:40px}
+  .tradeRow{padding-block:12px}
+}
+@media(max-height:590px){
+  .journalHead h2{font-size:19px}
+  #view-trades{--edge:12px}
+  #tradesPin,.journalHead .modeSwitch{height:34px;min-height:34px}
+  .tradeDigits{margin-top:6px}
+  .tradeDigits b{font-size:32px}
+  .tradeRateRow{padding:6px 0 8px}
+  .tradeNet{padding:9px 0}
+  .stakeEntry button{min-height:35px}
+  .pendingTop{padding-block:6px}
+  #pendingPrompt{margin-block:8px}
+}
+@media(max-height:565px) and (max-width:390px){
+  .tabs button{flex-direction:column;gap:1px;font-size:10px}
+}
+@media(hover:hover){.tradeRow:not(:disabled):hover{background:#ffffff06}#clearTrades:not(:disabled):hover,.discardTrade:hover{text-decoration:underline}}

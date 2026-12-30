@@ -6,12 +6,14 @@
   <meta name="theme-color" content="#000000">
   <title>TraderGPT · EUR/USD OTC · 5s</title>
   <link rel="preload" href="/static/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link id="theme" rel="stylesheet" href="/static/style.css?v=onyx-5s-4">
+  <link id="theme" rel="stylesheet" href="/static/style.css?v=journal-5s-1">
+  <link rel="stylesheet" href="/static/journal.css?v=journal-5s-1">
   <script defer src="https://telegram.org/js/telegram-web-app.js?62"></script>
-  <script defer src="/static/float.js?v=onyx-5s-4"></script>
-  <script defer src="/static/live-client.js?v=onyx-5s-4"></script>
-  <script defer src="/static/charts.js?v=onyx-5s-4"></script>
-  <script defer src="/static/app.js?v=onyx-5s-4"></script>
+  <script defer src="/static/float.js?v=journal-5s-1"></script>
+  <script defer src="/static/live-client.js?v=journal-5s-1"></script>
+  <script defer src="/static/charts.js?v=journal-5s-1"></script>
+  <script defer src="/static/journal.js?v=journal-5s-1"></script>
+  <script defer src="/static/app.js?v=journal-5s-1"></script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -49,6 +51,10 @@
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-9l-6 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM8 9h8m-8 4h5"/></symbol>
     <symbol id="i-window" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><rect x="11" y="11" width="8" height="6" rx="1"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M3 10 21 3l-6 18-4-8-8-3Zm8 3L21 3"/></symbol>
+    <symbol id="i-journal" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M9 3v18m3-12h5m-5 4h3"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 21l5-1L21 7l-4-4L4 16l-1 5Zm11-15 4 4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14M9 6V3h6v3M10 10v7m4-7v7"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></symbol>
   </defs>
 </svg>
 <div id="app">
@@ -61,8 +67,9 @@
       </div>
     </div>
     <div id="topBar" class="top" hidden>
-      <button id="topJump" aria-label="Return to live scanner" aria-describedby="modeLabel topSide topLabel topTime"><svg class="icon"><use href="#i-pin"/></svg>
+      <button id="topJump" aria-label="Return to live scanner" aria-describedby="modeLabel topSide topLabel topTime topRate"><svg class="icon"><use href="#i-pin"/></svg>
         <span><small>EUR/USD OTC · 5s <b id="modeLabel">DEMO</b></small><strong id="topSide">Scanning</strong></span>
+        <span class="topRate"><small>My rate</small><b id="topRate">—</b></span>
         <span class="topClock"><small id="topLabel">Latest price</small><strong id="topTime">—</strong></span>
       </button>
       <button id="topClose" class="iconBtn" aria-label="Unpin the Mini App bar"><svg class="icon"><use href="#i-x"/></svg></button>
@@ -78,7 +85,7 @@
   </section>
   <main id="desk" hidden>
     <section class="view" id="view-signals" aria-label="Live scanner">
-      <section class="marketCard card" aria-label="Market and signal score">
+      <section class="marketCard card" aria-label="Market and my trades">
         <div class="instrument">
           <svg class="flags" aria-hidden="true"><use href="#i-pair"/></svg>
           <div class="stack">
@@ -91,12 +98,12 @@
             <button type="button" id="realMode" aria-pressed="false">Real</button>
           </div>
         </div>
-        <button id="scoreBtn" type="button" class="scoreStrip" aria-haspopup="dialog" aria-controls="scoreSheet"
-                title="Signal score · Sampled estimates, not trades">
-          <span class="win"><b id="scoreWins">—</b><small>Win</small></span>
-          <span class="loss"><b id="scoreLosses">—</b><small>Loss</small></span>
-          <span><b id="scoreRate">—</b><small>Est. win rate</small></span>
-          <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
+        <button id="myTradeBtn" type="button" class="scoreStrip personalStrip" aria-controls="view-trades"
+                title="My trades · Only results you confirm">
+          <span class="personalTitle">My trades <small id="myStripHint">Log <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></small></span>
+          <span class="win"><b id="stripWins">—</b><small>Win</small></span>
+          <span class="loss"><b id="stripLosses">—</b><small>Loss</small></span>
+          <span><b id="stripRate">—</b><small>Win rate</small></span>
         </button>
       </section>
       <article class="card hero" id="hero">
@@ -171,8 +178,89 @@
       </div>
     </section>
 
+    <section class="view" id="view-trades" aria-label="My trades" hidden>
+      <div class="journalHead row">
+        <h2>My trades</h2>
+        <button id="tradesPin" class="iconBtn" aria-label="Always on Top" title="Always on Top" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-window"/></svg></button>
+        <div class="modeSwitch" role="group" aria-label="Personal trade history">
+          <button type="button" id="tradeDemo" aria-pressed="true">Demo</button>
+          <button type="button" id="tradeReal" aria-pressed="false">Real</button>
+        </div>
+      </div>
+      <article id="ledgerCard" aria-label="EUR/USD OTC manual trade log">
+        <div class="ledgerHead">
+          <div class="ledgerPair">
+            <h3>EUR/USD <span>OTC</span></h3>
+            <div class="ledgerMeta"><span>Manual log</span><span id="tradeFeed" class="feedLight">Starting</span></div>
+          </div>
+          <div id="tradeTicker"><small>Bot signal</small><strong id="tradeSignal">Starting</strong></div>
+          <button class="iconBtn" id="tradeOptions" title="Payout settings" aria-label="Payout settings" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg></button>
+        </div>
+        <div class="tradeDigits" aria-live="polite" aria-atomic="true">
+          <div class="win"><b id="myWins">—</b><span>Win</span></div>
+          <div class="loss"><b id="myLosses">—</b><span>Loss</span></div>
+        </div>
+        <div class="tradeRateRow">
+          <div>Win rate <b id="myRate">—</b></div>
+          <div class="rateTrack" id="myMeter" aria-hidden="true"><i></i></div>
+          <div>Ties <b id="myTies">—</b></div>
+        </div>
+        <div class="tradeNet"><div>Sum <small>Net P/L</small></div><b id="myNet">—</b></div>
+        <div class="tradeActions" id="tradeEntry">
+          <div class="stakeEntry">
+            <button type="button" id="stakeMinus" aria-label="Decrease stake by one dollar">−</button>
+            <label class="stakeAmount"><span class="sr">Stake in US dollars</span>
+              <span aria-hidden="true">$</span><input id="tradeStake" type="text" inputmode="decimal" autocomplete="off" maxlength="10" value="10" aria-label="Stake in US dollars">
+            </label>
+            <button type="button" id="stakePlus" aria-label="Increase stake by one dollar">+</button>
+          </div>
+          <button type="button" id="payoutLine" aria-haspopup="dialog" title="Edit the payout percentage">
+            <span id="tradeReturn">—</span><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
+          </button>
+          <div class="tradePairButtons">
+            <button class="logUp" id="tradeUp" aria-label="Log UP" aria-describedby="journalHint" disabled><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg> UP</button>
+            <button class="logDown" id="tradeDown" aria-label="Log DOWN" aria-describedby="journalHint" disabled><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg> DOWN</button>
+          </div>
+          <div class="tradeFoot"><strong><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>00:05</strong><small id="journalHint">Log only · No orders placed</small></div>
+        </div>
+        <div class="tradeActions" id="tradePending" hidden>
+          <div class="pendingTop"><div><strong id="pendingSide"></strong><small id="pendingInfo"></small></div><b id="pendingTime">00:05</b></div>
+          <div id="tradeProgress" aria-hidden="true"><i></i></div>
+          <p role="status" id="pendingPrompt">Waiting for expiry…</p>
+          <div class="outcomes" role="group" aria-label="Confirm your Pocket Option result">
+            <button id="resultWin" class="logUp" disabled>Win</button>
+            <button id="resultTie" class="logTie" disabled>Tie</button>
+            <button id="resultLoss" class="logDown" disabled>Loss</button>
+          </div>
+          <button class="discardTrade" id="discardTrade" aria-haspopup="dialog">Discard entry</button>
+        </div>
+        <div role="status" id="journalNotice" hidden></div>
+        <button class="btn secondary wide" id="retryJournal" hidden>Reload my trades</button>
+      </article>
+      <div class="journalGuide" id="tradeGuide">Log UP or DOWN, then confirm the result you see in Pocket Option. Signals never count automatically.</div>
+      <section id="tradeHistory" aria-label="My trade history">
+        <div class="sectionHead"><h3>Trade history <span id="tradeCount"></span></h3>
+          <button id="clearTrades" aria-haspopup="dialog" disabled><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg> Clear history</button></div>
+        <ol class="card journalList" id="journalList" hidden></ol>
+        <div id="noTrades"><span id="noTradesTitle">Loading your history…</span><small id="noTradesHint"></small></div>
+        <div class="row pagers" id="tradePages" hidden>
+          <button id="tradePrev" class="btn secondary">Newer</button><small id="tradeRange"></small><button id="tradeNext" class="btn secondary">Older</button>
+        </div>
+      </section>
+    </section>
+
     <section class="view" id="view-history" aria-label="History" hidden>
-      <div class="pageTitle"><div class="sectionHead"><h2>Signal history</h2><button id="historyScore" aria-haspopup="dialog" aria-controls="scoreSheet">Score <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button></div><p id="historyNote">EUR/USD OTC · 5s · UTC</p></div>
+      <div class="pageTitle"><div class="sectionHead"><h2>Signal history</h2><button id="historyScore" aria-haspopup="dialog" aria-controls="scoreSheet">Bot score <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button></div><p id="historyNote">EUR/USD OTC · 5s · UTC</p></div>
+      <div class="botScores">
+        <span>Bot estimates · Not your trades</span>
+        <button id="scoreBtn" type="button" class="scoreStrip" aria-haspopup="dialog" aria-controls="scoreSheet"
+                title="Signal score · Sampled estimates, not trades">
+          <span class="win"><b id="scoreWins">—</b><small>Win</small></span>
+          <span class="loss"><b id="scoreLosses">—</b><small>Loss</small></span>
+          <span><b id="scoreRate">—</b><small>Est. win rate</small></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
+        </button>
+      </div>
       <div class="segments" id="segments" role="group" aria-label="Filter signals">
         <button id="allFilter" aria-pressed="true">All</button>
         <button id="upFilter" aria-pressed="false">Higher</button>
@@ -208,8 +296,8 @@
       </div>
       <div class="card">
         <h3>Demo and Real</h3>
-        <p id="modeHint">Both views show the same signals. The label is saved on this device. Switch balances in Pocket Option, not here. TraderGPT can’t see your balance or place trades.</p>
-        <p>The score estimates direction from sampled prices, not broker trades. You can lose your full stake.</p>
+        <p id="modeHint">Both views show the same signals. The label is saved on this device. Your manual log syncs to your Telegram account. Switch balances in Pocket Option, not here. TraderGPT can’t see your balance or place trades.</p>
+        <p>My trades counts only outcomes you confirm. Demo and Real have separate histories. Bot estimates in History are not trade results. You can lose your full stake.</p>
         <div class="links"><a href="/terms">Terms</a><a href="/privacy">Privacy</a></div>
       </div>
     </section>
@@ -222,19 +310,50 @@
       <strong id="signalWord" aria-live="assertive" aria-atomic="true"></strong>
       <span class="windowStamp" id="signalTime"></span>
       <span id="signalReason"></span>
-      <span class="stageStats" id="stageStats" hidden><span class="win" id="stageWins"></span><span class="loss" id="stageLosses"></span></span>
+      <span class="stageStats" id="stageStats" hidden><span>My trades</span><span class="win" id="stageWins"></span><span class="loss" id="stageLosses"></span><span id="stageRate"></span></span>
       <span class="returnTag"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg> Back to scanner</span>
     </button>
   </div>
   <nav class="tabs" id="tabs" aria-label="Sections" hidden>
     <button data-view="signals" aria-current="page"><svg class="icon"><use href="#i-grid"/></svg>Scanner</button>
+    <button data-view="trades" id="tradeTab"><svg class="icon" aria-hidden="true"><use href="#i-journal"/></svg>My trades<span id="tradeDot" hidden></span></button>
     <button data-view="history"><svg class="icon"><use href="#i-history"/></svg>History</button>
     <button data-view="settings"><svg class="icon"><use href="#i-gear"/></svg>Settings</button>
   </nav>
 </div>
 
+<dialog id="payoutSheet" aria-labelledby="payoutHeading">
+  <div class="sheetHead"><h2 id="payoutHeading">Payout settings</h2><button class="iconBtn close" aria-label="Close settings"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <p>Enter the profit percentage shown by Pocket Option. It applies to your next logged trade, not earlier ones.</p>
+  <label class="payoutField"><span id="payoutMode">Payout</span>
+    <span><input id="payoutValue" type="text" inputmode="decimal" autocomplete="off" maxlength="6" aria-label="Payout percentage">%</span>
+  </label>
+  <p id="payoutExample"></p>
+  <button class="btn gold wide" id="applyPayout">Apply payout</button>
+  <p class="tinyInfo">Sum is your net profit or loss in USD, based on the stake and payout you enter. Wins add the profit, losses subtract the stake and ties add $0. Win rate excludes ties.</p>
+</dialog>
+<dialog id="tradeSheet" aria-labelledby="tradeHeading">
+  <div class="sheetHead"><h2 id="tradeHeading">Trade details</h2><button class="iconBtn close" aria-label="Close trade"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <p id="rowTime"></p>
+  <div class="kv"><span>Direction</span><b id="rowSide"></b></div>
+  <div class="kv"><span>Stake · Payout</span><b id="rowTerms"></b></div>
+  <div class="kv"><span>Net P/L</span><b id="rowProfit"></b></div>
+  <h3 class="editTitle">Your result</h3>
+  <div class="outcomes edits" role="group" aria-label="Correct result">
+    <button id="editWin" class="logUp" aria-pressed="false">Win</button>
+    <button id="editTie" class="logTie" aria-pressed="false">Tie</button>
+    <button id="editLoss" class="logDown" aria-pressed="false">Loss</button>
+  </div>
+  <button class="btn gold wide" id="saveTrade" disabled>Save correction</button>
+  <button class="btn danger wide" id="removeTrade" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Delete trade</button>
+</dialog>
+<dialog id="deleteSheet" aria-labelledby="deleteHeading">
+  <div class="sheetHead"><h2 id="deleteHeading">Remove trade?</h2><button class="iconBtn close" aria-label="Close confirmation"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <p id="deleteMessage"></p>
+  <div class="row eraseActions"><button class="btn secondary close" id="keepTrades" autofocus>Cancel</button><button class="btn danger" id="eraseTrades">Delete</button></div>
+</dialog>
 <dialog id="scoreSheet" aria-labelledby="scoreTitle">
-  <div class="sheetHead"><h2 id="scoreTitle">Signal score</h2><button class="iconBtn close" aria-label="Close score"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheetHead"><h2 id="scoreTitle">Bot signal score</h2><button class="iconBtn close" aria-label="Close score"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <p id="scoreSince">Waiting for the scanner…</p>
   <div class="scorePanel">
     <div class="rateSummary"><b id="scorePercent">—</b><span>Estimated win rate<small id="scoreDecided">No decisions yet</small></span></div>
@@ -274,12 +393,12 @@
   </div>
   <label class="row switchRow">
     <svg class="icon"><use href="#i-pin"/></svg>
-    <span class="stack"><strong>Pin inside Mini App</strong><small>Keep the signal above History and Settings.</small></span>
+    <span class="stack"><strong>Pin inside Mini App</strong><small>Keep the signal and your win rate on every tab.</small></span>
     <input type="checkbox" id="barToggle"><i class="switch"></i>
   </label>
   <label class="row switchRow">
     <svg class="icon"><use href="#i-chat"/></svg>
-    <span class="stack"><strong>Pin in Telegram chat</strong><small id="pinHint">Update one private card while you scan.</small></span>
+    <span class="stack"><strong>Pin in Telegram chat</strong><small id="pinHint">Show signals and personal win rates on one private card.</small></span>
     <input type="checkbox" id="chatToggle" disabled><i class="switch"></i>
   </label>
   <p id="pinFeedback" role="status" hidden></p>
@@ -300,7 +419,7 @@
   <div class="kv"><span>Pair</span><b>EUR/USD OTC · 5s</b></div>
   <div class="kv"><span>Issued</span><b id="detailStart"></b></div>
   <div class="kv"><span>End</span><b id="detailEnd"></b></div>
-  <div class="kv"><span>Signal score</span><b id="detailResult">—</b></div>
+  <div class="kv"><span>Bot estimate</span><b id="detailResult">—</b></div>
   <button class="btn gold wide" id="backToLive">Back to scanner</button>
 </dialog>
 <div id="toast" class="toast" role="status"></div>
