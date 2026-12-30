@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#000000">
   <title>TraderGPT · EUR/USD OTC · 5s</title>
   <link rel="preload" href="/static/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link id="theme" rel="stylesheet" href="/static/style.css?v=onyx-5s-3">
+  <link id="theme" rel="stylesheet" href="/static/style.css?v=onyx-5s-4">
   <script defer src="https://telegram.org/js/telegram-web-app.js?62"></script>
-  <script defer src="/static/float.js?v=onyx-5s-3"></script>
-  <script defer src="/static/live-client.js?v=onyx-5s-3"></script>
-  <script defer src="/static/charts.js?v=onyx-5s-3"></script>
-  <script defer src="/static/app.js?v=onyx-5s-3"></script>
+  <script defer src="/static/float.js?v=onyx-5s-4"></script>
+  <script defer src="/static/live-client.js?v=onyx-5s-4"></script>
+  <script defer src="/static/charts.js?v=onyx-5s-4"></script>
+  <script defer src="/static/app.js?v=onyx-5s-4"></script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -61,8 +61,8 @@
       </div>
     </div>
     <div id="topBar" class="top" hidden>
-      <button id="topJump" aria-label="Return to live scanner"><svg class="icon"><use href="#i-pin"/></svg>
-        <span><small>EUR/USD OTC · 5s</small><strong id="topSide">Scanning</strong></span>
+      <button id="topJump" aria-label="Return to live scanner" aria-describedby="modeLabel topSide topLabel topTime"><svg class="icon"><use href="#i-pin"/></svg>
+        <span><small>EUR/USD OTC · 5s <b id="modeLabel">DEMO</b></small><strong id="topSide">Scanning</strong></span>
         <span class="topClock"><small id="topLabel">Latest price</small><strong id="topTime">—</strong></span>
       </button>
       <button id="topClose" class="iconBtn" aria-label="Unpin the Mini App bar"><svg class="icon"><use href="#i-x"/></svg></button>
@@ -78,19 +78,26 @@
   </section>
   <main id="desk" hidden>
     <section class="view" id="view-signals" aria-label="Live scanner">
-      <section class="instrument card" aria-label="Market">
-        <svg class="flags" aria-hidden="true"><use href="#i-pair"/></svg>
-        <div class="stack">
-          <div class="row"><h2>EUR/USD</h2><span class="otc">OTC</span></div>
-          <small>Pocket Option · <b id="modeLabel">DEMO</b></small>
-        </div>
-        <div class="instrumentMeta">
-          <div class="modeSwitch" role="group" aria-label="Account mode">
+      <section class="marketCard card" aria-label="Market and signal score">
+        <div class="instrument">
+          <svg class="flags" aria-hidden="true"><use href="#i-pair"/></svg>
+          <div class="stack">
+            <div class="row"><h2>EUR/USD</h2><span class="otc">OTC</span></div>
+            <small>Pocket Option <span class="period"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>5s</span></small>
+          </div>
+          <div class="modeSwitch" role="group" aria-label="Signal view" aria-describedby="modeHint"
+               title="Same signals in both views. Switch balances in Pocket Option.">
             <button type="button" id="demoMode" aria-pressed="true">Demo</button>
             <button type="button" id="realMode" aria-pressed="false">Real</button>
           </div>
-          <span class="period"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg> 5s</span>
         </div>
+        <button id="scoreBtn" type="button" class="scoreStrip" aria-haspopup="dialog" aria-controls="scoreSheet"
+                title="Signal score · Sampled estimates, not trades">
+          <span class="win"><b id="scoreWins">—</b><small>Win</small></span>
+          <span class="loss"><b id="scoreLosses">—</b><small>Loss</small></span>
+          <span><b id="scoreRate">—</b><small>Est. win rate</small></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
+        </button>
       </section>
       <article class="card hero" id="hero">
         <div class="readout">
@@ -165,7 +172,7 @@
     </section>
 
     <section class="view" id="view-history" aria-label="History" hidden>
-      <div class="pageTitle"><h2>Signal history</h2><p id="historyNote">EUR/USD OTC · 5s · UTC</p></div>
+      <div class="pageTitle"><div class="sectionHead"><h2>Signal history</h2><button id="historyScore" aria-haspopup="dialog" aria-controls="scoreSheet">Score <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button></div><p id="historyNote">EUR/USD OTC · 5s · UTC</p></div>
       <div class="segments" id="segments" role="group" aria-label="Filter signals">
         <button id="allFilter" aria-pressed="true">All</button>
         <button id="upFilter" aria-pressed="false">Higher</button>
@@ -200,20 +207,22 @@
         <p>Scanning starts when you open the Mini App and stops when everyone leaves, unless a temporary banner session is still running.</p>
       </div>
       <div class="card">
-        <h3>Risk notice</h3>
-        <p>No broker access or orders. Choose Demo for practice or Real for signals you intend to act on. This selector only labels the view; it does not connect to Pocket Option or place orders. Binary options can lose your full stake, and there is no verified win rate.</p>
+        <h3>Demo and Real</h3>
+        <p id="modeHint">Both views show the same signals. The label is saved on this device. Switch balances in Pocket Option, not here. TraderGPT can’t see your balance or place trades.</p>
+        <p>The score estimates direction from sampled prices, not broker trades. You can lose your full stake.</p>
         <div class="links"><a href="/terms">Terms</a><a href="/privacy">Privacy</a></div>
       </div>
     </section>
   </main>
 
   <div id="signalStage" hidden>
-    <button type="button" id="signalCard" aria-label="Return to scanner">
+    <button type="button" id="signalCard" aria-label="Return to scanner" aria-describedby="modeStage">
       <span class="miniPair"><svg class="flags" aria-hidden="true"><use href="#i-pair"/></svg> EUR/USD <span class="otc">OTC</span><b>5s · <span id="modeStage">Demo</span></b></span>
       <span class="signalHalo"><svg class="icon" aria-hidden="true"><use href="#i-trend"/></svg></span>
       <strong id="signalWord" aria-live="assertive" aria-atomic="true"></strong>
       <span class="windowStamp" id="signalTime"></span>
       <span id="signalReason"></span>
+      <span class="stageStats" id="stageStats" hidden><span class="win" id="stageWins"></span><span class="loss" id="stageLosses"></span></span>
       <span class="returnTag"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg> Back to scanner</span>
     </button>
   </div>
@@ -224,6 +233,27 @@
   </nav>
 </div>
 
+<dialog id="scoreSheet" aria-labelledby="scoreTitle">
+  <div class="sheetHead"><h2 id="scoreTitle">Signal score</h2><button class="iconBtn close" aria-label="Close score"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <p id="scoreSince">Waiting for the scanner…</p>
+  <div class="scorePanel">
+    <div class="rateSummary"><b id="scorePercent">—</b><span>Estimated win rate<small id="scoreDecided">No decisions yet</small></span></div>
+    <div class="scoreMeter" id="scoreMeter" aria-hidden="true"><i></i></div>
+    <div class="scoreSplit"><b class="win" id="winDetail">— wins</b><b class="loss" id="lossDetail">— losses</b></div>
+  </div>
+  <div class="scoreExtras">
+    <div><b id="scoreTies">—</b><small>Ties</small></div>
+    <div><b id="scoreSkipped">—</b><small>Skipped</small></div>
+    <div><b id="scorePending">—</b><small>Pending</small></div>
+  </div>
+  <div class="explainer">
+    <strong>Signals, not your trades</strong>
+    <p>Demo and Real share one score. Each call counts once across all viewers.</p>
+    <p>We compare the starting price with the closest fresh OTCFeed sample to the 5s expiry (±1s). The right direction wins. No change is a tie. We skip gaps.</p>
+    <p>Win rate = wins ÷ (wins + losses). Not a broker result or a forecast.</p>
+  </div>
+  <button class="btn secondary wide" id="scoreHistory">View signal history <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
+</dialog>
 <dialog id="infoSheet" aria-labelledby="infoTitle">
   <div class="sheetHead"><h2 id="infoTitle">Live indicators</h2><button class="iconBtn close" aria-label="Close explanation"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <p>The gold line shows relative EUR/USD OTC movement, not a price chart. Each step is a sampled move grouped into one of four sizes. Flat prices add no step.</p>
@@ -270,6 +300,7 @@
   <div class="kv"><span>Pair</span><b>EUR/USD OTC · 5s</b></div>
   <div class="kv"><span>Issued</span><b id="detailStart"></b></div>
   <div class="kv"><span>End</span><b id="detailEnd"></b></div>
+  <div class="kv"><span>Signal score</span><b id="detailResult">—</b></div>
   <button class="btn gold wide" id="backToLive">Back to scanner</button>
 </dialog>
 <div id="toast" class="toast" role="status"></div>

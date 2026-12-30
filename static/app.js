@@ -16,7 +16,7 @@ let rows = [], lastID = 0, rowKey = '', moveKey = '', currentID = 0;
 let blocked = false, pageActive = tg?.isActive !== false, away = false, offline = false;
 let barPinned = false, vibration = true, glow, toastTimer, lastAccountPoll = 0, loading = false;
 let watchServerTime = 0, fullCalls = true, stageID = 0;
-let lastPaint = '', expiryTimer;
+let lastPaint = '', scoreKey = '', compactScore = null, expiryTimer;
 let accountMode = 'demo';
 
 if (tg) {
@@ -63,6 +63,62 @@ function label(c) { return (c.side === 1 ? '↗ ' : '↘ ') + sideName(c); }
 function current(c, snap) { return !!c && c.issued_ms === snap.call?.issued_ms && c.side === snap.call.side; }
 function isWatching(now) { return watchUntil > now; }
 
+function resultOf(c) {
+  if (!c) return '';
+  if (c.result === 'skipped' && c.offset_ms === null) return 'Skipped';
+  if (!Number.isInteger(c.offset_ms) || Math.abs(c.offset_ms) > 1000) return '';
+  return c.result === 'win' ? 'Win' : c.result === 'loss' ? 'Loss' : c.result === 'tie' ? 'Tie' : '';
+}
+
+function resultDetail(c, active) {
+  if (active) return 'Pending';
+  const result = resultOf(c);
+  if (!result) return 'Not scored yet';
+  if (result === 'Skipped') return 'Skipped · Incomplete data';
+  const offset = c.offset_ms;
+  return result + (offset === 0 ? ' · At expiry' :
+    ' · Sample ' + Math.abs(offset) + ' ms ' + (offset < 0 ? 'before' : 'after') + ' expiry');
+}
+
+// Use only the server's aggregate. A reload, mode switch, second viewer or
+// a repeated WebSocket response must never create a new win or loss.
+function showScore(score) {
+  const valid = score && ['wins','losses','ties','skipped'].every(k =>
+    Number.isSafeInteger(score[k]) && score[k] >= 0 && score[k] < 1e9) &&
+    typeof score.pending === 'boolean' && ['total','session','cached'].includes(score.scope) &&
+    (score.since_ms === null || (Number.isSafeInteger(score.since_ms) &&
+      score.since_ms > 0 && score.since_ms < 9e12));
+  const s = valid ? score : null;
+  const key = s ? [s.wins,s.losses,s.ties,s.skipped,s.pending,s.scope,s.since_ms].join('/') : 'missing';
+  if (scoreKey === key) return;
+  scoreKey = key;
+  const n = s ? s.wins + s.losses : 0;
+  const count = v => v == null ? '—' : v.toLocaleString('en-US');
+  const wins = count(s?.wins), losses = count(s?.losses);
+  const rate = n ? (Math.round(1000*s.wins/n)/10).toFixed(1) + '%' : '—';
+  compactScore = s ? {wins, losses, rate} : null;
+  const w = wins + (s?.wins === 1 ? ' win' : ' wins'), l = losses + (s?.losses === 1 ? ' loss' : ' losses');
+  for (const [id,value] of [['scoreWins',wins],['scoreLosses',losses],['scoreRate',rate]]) {
+    put(id,value);
+    $(id).dataset.long = value.length > 6 ? 'yes' : 'no';
+  }
+  $('scoreBtn').setAttribute('aria-label', s ? 'Signal score: ' + w + ', ' + l +
+    (n ? ', estimated win rate ' + rate : ', no decisions yet') + '. Show details.' : 'Signal score unavailable');
+  put('stageWins', w);put('stageLosses', l);
+  $('stageStats').hidden = !n;
+  put('scorePercent',rate);
+  put('scoreDecided',n ? count(n) + ' decided' : s ? 'No decisions yet' : 'Unavailable');
+  $('scoreMeter').dataset.ready = n ? 'yes' : 'no';
+  $('scoreMeter').style.setProperty('--win',n ? rate : '0%');
+  put('winDetail',w);put('lossDetail',l);
+  put('scoreTies',count(s?.ties));put('scoreSkipped',count(s?.skipped));
+  put('scorePending',s ? Number(s.pending) : '—');
+  let scope = !s ? 'Score unavailable' : s.scope === 'session' ? 'This Render session only' :
+    s.scope === 'cached' ? 'Cached totals · Sync unavailable' : 'All tracked signals';
+  if (s?.since_ms) scope += ' · Since ' + date(s.since_ms) + ' ' + clock(s.since_ms).slice(0,5) + ' UTC';
+  put('scoreSince',scope);
+}
+
 const floating = createFloat({
   desktop:tg?.platform === 'tdesktop',
   change:() => { floatOptions(); presence(); },
@@ -75,7 +131,12 @@ function onUpdate(data) {
     if (data.history) {
       rows = data.history;
       lastID = rows[0]?.issued_ms || 0;
+    } else if (data.last_result && rows.length && data.last_result.issued_ms === lastID &&
+               data.last_result.side === rows[0].side && resultOf(data.last_result)) {
+      rows[0] = {...rows[0], result:data.last_result.result, offset_ms:data.last_result.offset_ms};
     }
+    if (selected) selected = rows.find(c => c.issued_ms === selected.issued_ms) || selected;
+    showScore(data.score);
     if (data.server_ms >= watchServerTime) {
       watchUntil = data.watch_until_ms || 0;
       watchServerTime = data.server_ms;
@@ -93,17 +154,22 @@ function onUpdate(data) {
   draw();
 }
 
+// A device-local label for the same feed. Never restart or retime a call.
 function setAccountMode(mode, persist = true) {
+  if (!signedLaunch || blocked || (persist && mode === accountMode)) return;
   accountMode = mode === 'real' ? 'real' : 'demo';
   const isReal = accountMode === 'real';
+  const title = isReal ? 'Real' : 'Demo';
   document.body.dataset.accountMode = accountMode;
   $('demoMode').setAttribute('aria-pressed', String(!isReal));
   $('realMode').setAttribute('aria-pressed', String(isReal));
-  put('modeLabel', isReal ? 'REAL' : 'DEMO');
-  put('modeStage', isReal ? 'Real' : 'Demo');
-  if (persist) {
-    try { window.localStorage.setItem(modeKey, accountMode); } catch {}
-  }
+  put('modeLabel', title.toUpperCase());
+  put('modeStage', title);
+  if (!persist) return;
+  let notice = title + ' view · Switch balances in Pocket Option.';
+  try { window.localStorage.setItem(modeKey, accountMode); }
+  catch { notice = title + ' view for this session only. Pocket Option is unchanged.'; }
+  toast(notice);
   draw();
 }
 
@@ -164,6 +230,13 @@ function draw(snap = client.snapshot()) {
   if (until > snap.now && Number.isFinite(until))
     expiryTimer = setTimeout(pulse, Math.ceil(until - snap.now));
   const c = snap.call;
+  if (compactScore && !snap.score && scoreKey !== 'stale') {
+    // Keep confirmed totals readable after a disconnect, not an endlessly
+    // pending result. An identical frame on reconnect restores the labels.
+    scoreKey = 'stale';
+    put('scoreSince','Last received score · Waiting for an update');
+    put('scorePending','—');
+  }
   const live = ['signal','scanning','warming'].includes(snap.phase);
   const status = ({idle:'Paused', connecting:'Connecting', warming:'Starting', scanning:'Live',
     signal:'Live', delayed:'Delayed', limited:'Feed limit', blocked:'Feed locked', offline:'Offline'})[snap.phase] || 'Checking';
@@ -214,31 +287,35 @@ function draw(snap = client.snapshot()) {
   put('sampleInfo', live ? (trace.length > 1 ? trace.length + ' samples' : 'Collecting') : status);
   const last = rows[0];
   const lastIsLive = current(last, snap);
+  const lastResult = lastIsLive ? '' : resultOf(last);
   $('lastBtn').disabled = !last;
   $('lastBtn').dataset.tone = lastIsLive ? tone(last) : 'muted';
   $('lastBtn').classList.toggle('active', lastIsLive);
   put('lastSide', last ? label(last) : 'None yet');
   put('lastTime', last ? clock(last.issued_ms) + ' UTC' : '');
   $('lastBtn').setAttribute('aria-label',last ? 'Review ' + label(last) + ' · ' + span(last) +
-    (lastIsLive ? ' · Live' : ' · Past signal') : 'No signal yet');
-  feedback('lastFlag', last ? lastIsLive ? 'Live' : 'Past' : '');
+    (lastIsLive ? ' · Live' : ' · Past signal ' + lastResult) : 'No signal yet');
+  $('lastFlag').dataset.result = lastResult.toLowerCase();
+  feedback('lastFlag', last ? lastIsLive ? 'Live' : lastResult || 'Past' : '');
   if (dialog === 'detailSheet' && selected) {
     const active = current(selected, snap);
     $('review').dataset.tone = active ? tone(selected) : 'muted';
     put('detailState', active ? 'Live call' : 'Past call · not live');
+    $('detailResult').dataset.result = active ? '' : resultOf(selected).toLowerCase();
+    put('detailResult', resultDetail(selected,active));
   }
   if (view === 'history') renderHistory(snap);
   floating.render({
     id:c?.issued_ms, side: c ? label(c) : title, tone:accent,
     time:c ? ts : live ? 'Updated ' + ts : status,
-    last:last ? {side:label(last), tone:lastIsLive ? tone(last) : 'muted', time:span(last), active:lastIsLive} : null,
-    mode: accountMode
+    last:last ? {side:label(last), tone:lastIsLive ? tone(last) : 'muted', time:span(last), active:lastIsLive, result:lastResult} : null,
+    mode: accountMode, score: snap.score ? compactScore : null
   });
   drawUser(snap.now);
 }
 
 function renderHistory(snap) {
-  const key = [lastID, rows.length, snap.call?.issued_ms, filter, visibleRows].join('/');
+  const key = [lastID, rows.length, resultOf(rows[0]), snap.call?.issued_ms, filter, visibleRows].join('/');
   if (key === rowKey) return;
   rowKey = key;
   const list = rows.filter(c => !filter || c.side === filter);
@@ -250,7 +327,10 @@ function renderHistory(snap) {
     btn.dataset.tone = tone(c);
     btn.dataset.active = active ? 'yes' : 'no';
     btn.style.setProperty('--delay', Math.min(i,5)*20 + 'ms');
-    btn.append(make('span','','dot'), make('strong',label(c)), make('span',active ? 'Live' : 'Past','tag'),
+    const result = active ? '' : resultOf(c);
+    const badge = make('span',active ? 'Live' : result || 'Past','tag');
+    badge.dataset.result = result.toLowerCase();
+    btn.append(make('span','','dot'), make('strong',label(c)), badge,
       make('time',date(c.issued_ms).slice(5) + ' · ' + span(c)),make('small',c.reason));
     btn.onclick = () => review(c);
     item.append(btn);
@@ -502,7 +582,7 @@ function pulse() {
 
 tabs.forEach(el => { el.onclick = () => navigate(el.dataset.view); });
 document.querySelectorAll('dialog .close').forEach(el => { el.onclick = closeSheet; });
-for (const id of ['pinSheet','alertSheet','detailSheet','infoSheet']) {
+for (const id of ['pinSheet','alertSheet','detailSheet','infoSheet','scoreSheet']) {
   $(id).addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });
   $(id).onclick = e => {
     if (e.target === $(id) && e.clientY < $(id).getBoundingClientRect().top) closeSheet();
@@ -514,6 +594,8 @@ $('refreshBtn').onclick = () => {
   account();
 };
 $('historyBtn').onclick = () => { setFilter(0); navigate('history'); };
+$('scoreBtn').onclick = $('historyScore').onclick = () => showSheet('scoreSheet');
+$('scoreHistory').onclick = () => { closeSheet(); setFilter(0); navigate('history'); };
 $('lastBtn').onclick = () => review(rows[0]);
 $('backToLive').onclick = () => { closeSheet(); navigate('signals'); };
 $('allFilter').onclick = () => setFilter(0);
@@ -562,13 +644,14 @@ if (!signedLaunch) {
   put('status','Telegram');
 } else {
   $('desk').hidden = $('tabs').hidden = $('alertBtn').hidden = false;
+  let savedMode;
   try {
     fullCalls = window.localStorage.getItem(cardsKey) !== '0';
     vibration = window.localStorage.getItem(vibrationKey) !== '0';
     barPinned = window.localStorage.getItem(barKey) === '1';
-      accountMode = window.localStorage.getItem(modeKey) === 'real' ? 'real' : 'demo';
+    savedMode = window.localStorage.getItem(modeKey);
   } catch {}
-    setAccountMode(accountMode, false);
+  setAccountMode(savedMode, false);
   $('vibrate').checked = vibration;
   $('fullCalls').checked = fullCalls;
   setBar(barPinned,false);

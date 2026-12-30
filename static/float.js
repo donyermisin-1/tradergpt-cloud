@@ -43,8 +43,10 @@ function createFloat({change, tick, desktop = false}) {
   function paint(info) {
     if (!canvas || !video) return;
     const previous = info.last && !info.last.active ?
-      'Past: ' + info.last.side + '  ·  ' + info.last.time.slice(0,8) + ' UTC' : '';
-    const key = [info.side, info.time, info.tone, previous, info.mode].join('/');
+      'Past: ' + info.last.side + (info.last.result ? ' · ' + info.last.result : '') +
+      '  ·  ' + info.last.time.slice(0,8) + ' UTC' : '';
+    const key = [info.side, info.time, info.tone, previous, info.mode,
+      info.score?.wins, info.score?.losses].join('/');
     if (frame === key) return;
     frame = key;
     const pen = canvas.getContext('2d');
@@ -58,7 +60,14 @@ function createFloat({change, tick, desktop = false}) {
     pen.fillRect(0, 0, 720, 4);
     pen.fillStyle = '#ffe6bc';
     pen.font = '650 32px Inter, "Segoe UI", sans-serif';
-    pen.fillText('EUR/USD OTC  ·  5s', 36, top);
+    pen.fillText('EUR/USD OTC  ·  5s', 36, top, info.score ? 260 : 530);
+    if (info.score) {
+      pen.font = '720 28px Inter, "Segoe UI", sans-serif';
+      pen.fillStyle = colors.up;
+      pen.fillText('W ' + info.score.wins, 318, top, 122);
+      pen.fillStyle = colors.down;
+      pen.fillText('L ' + info.score.losses, 456, top, 122);
+    }
     pen.fillStyle = '#d2c2aa';
     pen.font = '700 26px Inter, "Segoe UI", sans-serif';
     pen.fillText(info.mode === 'real' ? 'REAL' : 'DEMO', 600, top, 88);
@@ -79,7 +88,13 @@ function createFloat({change, tick, desktop = false}) {
     stream?.getVideoTracks?.()[0]?.requestFrame?.();
   }
 
+  function standby() {
+    // Never flash a default Demo label or replay an old direction on open.
+    paint({side:'Connecting', tone:'wait', time:'Waiting for fresh data', mode:latest?.mode});
+  }
+
   function render(data) {
+    const modeChanged = latest?.mode !== data.mode;
     if (data.id && latest?.id !== data.id) viewingLast = false;
     latest = data;
     if (inDocument()) {
@@ -88,13 +103,20 @@ function createFloat({change, tick, desktop = false}) {
       const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
       const mode = data.mode === 'real' ? 'Real' : 'Demo';
       put(card.title, info === data ? 'EUR/USD OTC · 5s · ' + mode :
-        (info.active ? 'Current call' : 'Past call · not live'));
+        (info.active ? 'Current call' : 'Past call · ' + (info.result || 'not live')));
       put(card.side, info.side);
       put(card.time, info.time);
+      card.score.hidden = !data.score;
+      if (data.score) {
+        put(card.wins, 'W ' + data.score.wins);
+        put(card.losses, 'L ' + data.score.losses);
+        put(card.rate, data.score.rate === '—' ? '' : data.score.rate + ' est.');
+      }
       card.recall.hidden = !data.last;
       put(card.recall, viewingLast ? 'Back to live' : 'Last call');
     }
     if (inVideo()) paint(data);
+    else if (video && modeChanged) standby();
   }
 
   function cleanupVideo() {
@@ -151,10 +173,14 @@ function createFloat({change, tick, desktop = false}) {
     doc.head.append(link);
     doc.body.className = 'pip';
     card = {title:node(doc,'h1','EUR/USD OTC · 5s'), side:node(doc,'strong','…'),
-      time:node(doc,'span','', 'timer'), recall:node(doc,'button','Last call')};
+      time:node(doc,'span','', 'timer'), recall:node(doc,'button','Last call'),
+      score:node(doc,'div','','pipScore'), wins:node(doc,'b','','win'),
+      losses:node(doc,'b','','loss'), rate:node(doc,'b','','estimate')};
     const header = node(doc,'div','','pair');
     header.append(card.title, card.recall);
-    doc.body.append(header, card.side, card.time);
+    card.score.append(card.wins,card.losses,card.rate);
+    card.score.hidden = true;
+    doc.body.append(header, card.side, card.time, card.score);
     card.recall.onclick = () => {
       viewingLast = !viewingLast;
       tick();
@@ -178,7 +204,7 @@ function createFloat({change, tick, desktop = false}) {
       // pointer-down so the click's user activation is not spent on playback.
       stream = canvas.captureStream(8);
       player.srcObject = stream;
-      paint({side:'Connecting', tone:'wait', time:'Waiting for fresh data'});
+      standby();
       preparation = player.play().then(() => true, () => false);
       discardTimer = setTimeout(() => {
         if (player === video && !starting && !inVideo()) cleanupVideo();

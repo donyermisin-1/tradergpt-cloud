@@ -37,7 +37,8 @@ def card_text(view, *, active=True):
     if rows:
         last = rows[0]
         day = datetime.fromtimestamp(last["issued_ms"] / 1000, timezone.utc).strftime("%d %b")
-        status += f"\n\nPrevious call · {day}\n{label(last['side'])} · {span(last)}\nNot a new signal."
+        result = " · " + last["result"].title() if last.get("result") else ""
+        status += f"\n\nPrevious call · {day}{result}\n{label(last['side'])} · {span(last)}\nNot a new signal."
     return f"{heading}\n{status}"
 
 
@@ -47,11 +48,32 @@ def history_text(view):
     for call in rows:
         day = datetime.fromtimestamp(call["issued_ms"] / 1000, timezone.utc).strftime("%d %b")
         state = "Active" if call == view["call"] else "Past"
+        if call.get("result"):
+            state += " · " + call["result"].title()
         lines.append(f"{state} · {day} · {label(call['side'])} · {span(call)}")
     if not rows:
         lines.append("No 5-second calls yet. Open the scanner to start.")
     lines.append("Past signals are not current calls.")
     return "\n\n".join(lines)
+
+
+def score_text(view):
+    s = view["score"]
+    n = s["wins"] + s["losses"]
+    # Round to a tenth of a point, consistently with the Mini App.
+    rate = f"{(s['wins'] * 2000 + n) // (2 * n) / 10:.1f}%" if n else "—"
+    period = {"session": "This Render session only", "cached": "Cached totals · sync unavailable",
+              "total": "All tracked signals"}[s["scope"]]
+    if s["since_ms"]:
+        since = datetime.fromtimestamp(s["since_ms"] / 1000, timezone.utc)
+        period += since.strftime(" · since %d %b %Y %H:%M UTC")
+    pending = " · 1 pending" if s["pending"] else ""
+    return (f"EUR/USD OTC · 5s · Signal score\n{period}\n\n"
+            f"🟢 Win: {s['wins']:,}    🔴 Loss: {s['losses']:,}\n"
+            f"Estimated win rate: {rate} ({n:,} decided)\n"
+            f"Ties: {s['ties']:,} · Skipped: {s['skipped']:,}{pending}\n\n"
+            "Wins ÷ (wins + losses). Closest fresh sample within 1s of expiry. "
+            "Shared by both views. Not broker results or a forecast.")
 
 
 def account():

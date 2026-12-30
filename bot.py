@@ -13,7 +13,7 @@ from urllib.parse import parse_qsl
 import httpx
 
 from activity import (PENDING_TIMEOUT, PIN_INTERVAL, TEST_INTERVAL, account, card_text,
-                      detach_card, history_text, set_subscription, signal_text)
+                      detach_card, history_text, score_text, set_subscription, signal_text)
 from live import BANNER_GAP, Live
 from deployment import PUBLIC_URL
 import market
@@ -34,7 +34,7 @@ COMMANDS = {
     "app": "Open the live scanner",
     "test": "Send one test notification",
     "settings": "Banner and pin settings",
-    "stats": "Scanner activity",
+    "stats": "5s signal wins, losses and estimated win rate",
     "stop": "Stop banners and unpin the chat card",
     "help": "How it works",
     "privacy": "Privacy policy",
@@ -62,6 +62,7 @@ def menu(watching=False):
     return {"inline_keyboard": [
         [app_button()],
         [{"text": "Latest call", "callback_data": "menu:signals"},
+         {"text": "Score", "callback_data": "menu:stats"},
          {"text": "History", "callback_data": "menu:history"}],
         [watch, {"text": "Help", "callback_data": "menu:help"}]
     ]}
@@ -139,7 +140,7 @@ class Bot:
         self.username = None
         self.boot = int(clock())
         self.feed = market.Feed(client, api_key, stream, clock)
-        self.live = Live(self.feed, clock, self.dispatch, self.save_limit)
+        self.live = Live(self.feed, clock, self.dispatch, self.save_limit, vault=self.vault)
         self._last_banner = {}
         self._pin_time = {}
         self._pin_text = {}
@@ -499,9 +500,10 @@ class Bot:
             # A settings outage must not lock viewers out of the Render scanner.
             if action in ("quiet", "delete", "stop"):
                 self.live.watch(chat, False)
-            if action in ("start", "app", "menu", "signals", "history", "help", "quiet"):
-                await self.telegram("sendMessage", chat_id=chat, text=(
-                    "EUR/USD OTC · 5s\nSaved settings are unavailable. The live scanner works independently."),
+            if action in ("start", "app", "menu", "signals", "history", "help", "quiet", "stats"):
+                text = (score_text(self.live.snapshot(chat)) if action == "stats" else
+                        "EUR/USD OTC · 5s\nSaved settings are unavailable. The live scanner works independently.")
+                await self.telegram("sendMessage", chat_id=chat, text=text,
                     reply_markup=app_markup())
                 return
             raise
@@ -538,9 +540,9 @@ class Bot:
         elif action in ("watch", "quiet", "pin", "unpin"):
             text = notice
         elif action == "stats":
-            text = (f"EUR/USD OTC · 5s · Current Render session\n"
-                    f"Price samples: {view['samples']}\nRolling checks: {view['checks']}\n"
-                    f"Signals: {view['signals']}\nNo verified win rate.")
+            text = (score_text(view) + "\n\nCurrent Render session\n"
+                    f"Price samples: {view['samples']:,} · Checks: {view['checks']:,} · "
+                    f"Signals: {view['signals']:,}")
         elif action in ("account", "settings"):
             status = "ON" if watching else "OFF"
             pin = "Pinned" if user.get("pin_id") else "Off"
@@ -560,7 +562,7 @@ class Bot:
                     "and keeps checking as new prices arrive.\n\n"
                     "Try Always on Top if Telegram supports picture-in-picture, or /pin for a live chat card. "
                     "/watch enables temporary Telegram banners when you switch apps.\n"
-                    "Signals only. No trades or verified win rate.")
+                    "Use /stats for estimated wins and losses. Signals only, not broker trades.")
         if not removed:
             text += "\nIf a card is still pinned, unpin it manually in Telegram."
         await self.telegram("sendMessage", chat_id=chat, text=text, reply_markup=menu(watching))

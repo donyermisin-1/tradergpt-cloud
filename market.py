@@ -17,6 +17,8 @@ BROKER = "pocketoption"
 INTERVAL = 5
 HORIZON_MS = 5_000
 FRESH_MS = 2_450
+SCORE_TOLERANCE_MS = 1_000
+RESULT_FIELDS = {"win": "wins", "loss": "losses", "tie": "ties", "skipped": "skipped"}
 BASE = "https://otcfeed.com/v1/"
 PARAMS = {"symbol": INSTRUMENT, "broker": BROKER}
 # Two current-price snapshots and one freshness request per 3.2 seconds.
@@ -261,9 +263,38 @@ class Window:
         self.samples = self.checks = self.signals = 0
         self.start = self.evidence = 0
         self.active = None
+        self._entry = None
+        self.counts = dict.fromkeys(RESULT_FIELDS.values(), 0)
+        self.since_ms = None
         self.clear("idle", "Open the scanner in Telegram.")
 
+    def _finish(self, result, offset=None):
+        """Resolve at most once. Prices are transient, never part of a public call."""
+        if self.active is None:
+            return
+        self.counts[RESULT_FIELDS[result]] += 1
+        self.history[0] = {**self.active, "result": result, "offset_ms": offset}
+        self.active = self._entry = None
+
+    def _settle(self, item):
+        if not self.active or item.at < self.active["expires_ms"]:
+            return
+        # Wait for real observations to bracket expiry. Use time alone to
+        # choose the nearer sample, with the earlier one winning a time tie.
+        # Never interpolate a price or move the expiry to the next signal.
+        target = self.active["expires_ms"]
+        end = min((self.points[-1], item), key=lambda p: abs(p.at - target))
+        offset = end.at - target
+        if abs(offset) > SCORE_TOLERANCE_MS:
+            self._finish("skipped")
+            return
+        delta = (end.price - self._entry) * self.active["side"]
+        self._finish("win" if delta > 0 else "loss" if delta < 0 else "tie", offset)
+
     def clear(self, phase, reason):
+        # A feed gap, a rejected quote, or the last viewer leaving cannot
+        # be bridged by a later session, and is never counted as a loss.
+        self._finish("skipped")
         self.points.clear()
         self.trace.clear()
         self.start = self.evidence = 0
@@ -291,6 +322,7 @@ class Window:
         if t - self.evidence > FRESH_MS:
             self.clear("delayed", "Waiting for a fresh price.")
             return
+        self._settle(item)
         # The chart is separate from the scoring window. Only coarse movement
         # bands are shared with signed viewers; a gap starts a new chart.
         delta = item.price - self.points[-1].price if self.points else 0
@@ -306,10 +338,11 @@ class Window:
             return
         self.checks += 1
         side, reason = direction(list(self.points))
-        if self.active and self.active["expires_ms"] <= t:
-            self.active = None
         if side and not self.active:
             self.signals += 1
+            if self.since_ms is None:
+                self.since_ms = t
+            self._entry = item.price
             self.active = {"issued_ms": t, "expires_ms": t + HORIZON_MS,
                            "side": side, "reason": reason}
             self.history.appendleft(self.active)

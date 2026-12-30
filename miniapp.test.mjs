@@ -11,6 +11,7 @@ const js = ['float.js','live-client.js','charts.js','app.js'].map(asset).join('\
 const css = asset('style.css');
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
 const signed = 'TEST_ONLY_TELEGRAM_DATA';
+const modePreference = 'tradergpt.otc.accountMode.v1';
 const start = 1798400000000;
 const flush = () => new Promise(r => setImmediate(r));
 
@@ -36,10 +37,15 @@ function frame(side=1,ms=start) {
     history:[...(c?[c]:[]),call(-1,ms-20000)],watch_until_ms:null};
 }
 
+function score(patch={}) {
+  return {wins:0,losses:0,ties:0,skipped:0,pending:false,scope:'total',since_ms:start-24000,...patch};
+}
+
 async function fixture({guest=false, reduced=false, pip=false, video=false, stored=false,
+  saved=new Map(), noLocalStorage=false,
   failure=0,http=false,storage=true,embed=false,gesture=true,webkit=false,manualHandoff=false,platform='web'}={}) {
   let ms=start,mono=0,nowTimer=0,latest=frame(),trackStopped=false;
-  const sockets=[],calls=[],timers=new Map(),intervals=[],saved=new Map(),haptic=[],events={},paint=[];
+  const sockets=[],calls=[],timers=new Map(),intervals=[],haptic=[],events={},paint=[];
   if(stored) saved.set('tradergpt.otc.pin.v1','1');
   const nodes=Object.fromEntries(ids.map(id=>[id,el(id)]));
   for(const [,tag] of html.matchAll(/<([a-z][^<>]+\bid="[^"]+"[^<>]*)>/gi)) {
@@ -51,6 +57,7 @@ async function fixture({guest=false, reduced=false, pip=false, video=false, stor
     getElementById(id){assert.ok(nodes[id],id);return nodes[id];}};
   const win={...el('window'),isSecureContext:true,matchMedia:()=>({matches:reduced}),
     scrollTo(){},localStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)}};
+  if(noLocalStorage)Object.defineProperty(win,'localStorage',{get(){throw Error('Unavailable');}});
   const ink=[];
   const pop={...el('popup'),document:{head:el('head'),body:el('body'),createElement:el},
     setInterval(fn){this.tick=fn;return 2;},clearInterval(){},
@@ -138,20 +145,236 @@ test('all controls, assets and motion accessibility',()=>{
   assert.doesNotMatch(html+js,/30m\b|half.hour|30.minute|Next candle|countdown|1800\b|browserLink/i);
 });
 
-test('Demo/Real selector is local, visible and clearly not broker integration',async()=>{
+test('Demo/Real changes the view locally and restores it on the next launch',async()=>{
   const f=await fixture(),n=f.n;
   assert.equal(n.demoMode['aria-pressed'],'true');
   assert.equal(n.realMode['aria-pressed'],'false');
   assert.equal(n.modeLabel.textContent,'DEMO');
+  assert.ok(!f.saved.has(modePreference));
+  const requests=structuredClone([f.calls,f.sockets[0].sent]);
   n.realMode.onclick();
   assert.equal(n.demoMode['aria-pressed'],'false');
   assert.equal(n.realMode['aria-pressed'],'true');
   assert.equal(n.modeLabel.textContent,'REAL');
   assert.equal(n.modeStage.textContent,'Real');
-  assert.equal(f.saved.get('tradergpt.otc.accountMode.v1'),'real');
-  assert.equal(f.calls.some(r=>r.path==='/api/real'||r.path==='/api/demo'),false);
-  n.demoMode.onclick();
-  assert.equal(f.saved.get('tradergpt.otc.accountMode.v1'),'demo');
+  assert.match(n.toast.textContent,/Switch balances in Pocket Option/);
+  assert.equal(f.saved.get(modePreference),'real');
+  assert.deepEqual([f.calls,f.sockets[0].sent],requests);
+  const g=await fixture({saved:f.saved,stored:true});
+  assert.equal(g.n.realMode['aria-pressed'],'true');
+  assert.equal(g.n.topBar.hidden,false);
+  assert.equal(g.n.modeLabel.textContent,'REAL');
+  assert.equal(g.n.toast.textContent,'');
+  g.reply(frame(-1));
+  assert.equal(g.n.signalStage.hidden,false);
+  assert.equal(g.n.modeStage.textContent,'Real');
+  assert.equal(g.n.signalWord.textContent,'LOWER');
+  assert.doesNotMatch(JSON.stringify([g.calls,g.sockets[0].sent]),/accountMode|[Dd]emo|[Rr]eal/);
+  g.n.signalCard.onclick();
+  g.n.demoMode.onclick();
+  assert.equal(g.saved.get(modePreference),'demo');
+  assert.equal(g.n.modeStage.textContent,'Demo');
+  assert.equal((await fixture({saved:g.saved})).n.demoMode['aria-pressed'],'true');
+});
+
+test('a missing, invalid or blocked preference never selects Real by default',async()=>{
+  const f=await fixture({saved:new Map([[modePreference,'unexpected']])});
+  assert.equal(f.n.modeLabel.textContent,'DEMO');
+  const g=await fixture({noLocalStorage:true});
+  assert.equal(g.n.demoMode['aria-pressed'],'true');
+  g.n.realMode.onclick();
+  assert.match(g.n.toast.textContent,/session only/);
+  assert.equal(g.n.realMode['aria-pressed'],'true');
+  g.reply();
+  assert.equal(g.n.outlook.textContent,'HIGHER');
+  assert.equal(g.n.modeStage.textContent,'Real');
+  assert.equal(g.saved.size,0);
+});
+
+test('switching views never renews, replays or reissues the live five-second call',async()=>{
+  const f=await fixture(),n=f.n;
+  f.reply();n.signalCard.onclick();
+  const stamp=n.timeValue.textContent;
+  f.advance(4100);
+  f.reply({...frame(1,start+4100),call:call(1),history:[call(1)],held_ms:4100});
+  const ws=f.sockets[0],requests=ws.sent.length;
+  n.realMode.onclick();n.demoMode.onclick();n.realMode.onclick();
+  assert.equal(n.signalStage.hidden,true);
+  assert.equal(n.timeValue.textContent,stamp);
+  assert.equal(n.lastFlag.textContent,'Live');
+  assert.equal(f.haptic.length,1);
+  assert.equal(f.sockets.length,1);
+  assert.equal(ws.sent.length,requests);
+  assert.ok(!ws.closed);
+  f.advance(900);f.timeout(900);
+  assert.equal(n.outlook.textContent,'Analyzing…');
+  assert.equal(n.lastFlag.textContent,'Past');
+  assert.equal(n.modeLabel.textContent,'REAL');
+});
+
+test('document PiP and video PiP follow the selector without reopening or flashing Demo',async()=>{
+  const f=await fixture({pip:true});
+  f.reply(frame(0));await f.n.pinBtn.onclick();
+  const heading=f.pop.document.body.children[0].children[0];
+  assert.equal(heading.textContent,'EUR/USD OTC · 5s · Demo');
+  f.n.realMode.onclick();
+  assert.equal(heading.textContent,'EUR/USD OTC · 5s · Real');
+  assert.equal(f.win.documentPictureInPicture.requests,1);
+  await f.n.pinBtn.onclick();
+
+  const g=await fixture({saved:f.saved,video:true,platform:'tdesktop'});
+  g.reply(frame(0));g.n.pinBtn.fire('pointerdown');
+  assert.ok(g.paint.includes('REAL'));
+  assert.ok(!g.paint.includes('DEMO'));
+  await g.n.pinBtn.onclick();
+  assert.ok(!g.paint.includes('DEMO'));
+  const player=g.doc.pictureInPictureElement, before=g.paint.length;
+  g.n.demoMode.onclick();
+  assert.ok(g.paint.slice(before).includes('DEMO'));
+  assert.equal(g.doc.pictureInPictureElement,player);
+  assert.equal(g.n.pinBtn['aria-pressed'],'true');
+  await g.n.pinBtn.onclick();
+  assert.ok(g.trackStopped());
+});
+
+test('signal score uses only decided calls, refreshes a live sheet and never double counts',async()=>{
+  const f=await fixture(), n=f.n;
+  assert.equal(n.scoreRate.textContent,'');
+  f.reply({...frame(0),score:score({since_ms:null})});
+  assert.equal(n.scoreWins.textContent,'0');
+  assert.equal(n.scoreLosses.textContent,'0');
+  assert.equal(n.scoreRate.textContent,'—');
+  assert.equal(n.scoreMeter.dataset.ready,'no');
+  n.scoreBtn.onclick();
+  assert.ok(n.scoreSheet.open);
+  const packet={...frame(),score:score({wins:2,losses:1,ties:17,skipped:9,pending:true})};
+  f.reply(packet);f.reply(packet);f.reply(packet);
+  assert.equal(n.scoreRate.textContent,'66.7%');
+  assert.equal(n.scorePercent.textContent,'66.7%');
+  assert.equal(n.winDetail.textContent,'2 wins');
+  assert.equal(n.lossDetail.textContent,'1 loss');
+  assert.equal(n.scoreDecided.textContent,'3 decided');
+  assert.equal(n.scoreTies.textContent,'17');
+  assert.equal(n.scoreSkipped.textContent,'9');
+  assert.equal(n.scorePending.textContent,'1');
+  assert.match(n.scoreSince.textContent,/All tracked signals/);
+  assert.equal(n.signalStage.hidden,true);
+  n.scoreHistory.onclick();
+  assert.ok(!n.scoreSheet.open);
+  assert.equal(n['view-history'].hidden,false);
+  n.historyScore.onclick();assert.ok(n.scoreSheet.open);
+  f.events.back();assert.ok(!n.scoreSheet.open);
+  f.tabs[0].onclick();
+  n.realMode.onclick();
+  assert.equal(n.scoreRate.textContent,'66.7%');
+  assert.equal(f.sockets.length,1);
+  assert.deepEqual(f.calls.map(c=>c.path),['/api/me']);
+});
+
+test('last signal, selected call and History all resolve without a new signal or a full history',async()=>{
+  const f=await fixture({video:true}),n=f.n;
+  f.reply({...frame(),score:score({pending:true})});
+  n.signalCard.onclick();
+  await n.pinBtn.onclick();
+  n.lastBtn.onclick();
+  assert.equal(n.detailResult.textContent,'Pending');
+  f.advance(5100);
+  const settlement={...frame(0,start+5100),held_ms:5100,history:undefined,
+    score:score({wins:1}),last_result:{...call(1),result:'win',offset_ms:-190}};
+  f.reply(settlement);
+  assert.equal(n.lastFlag.textContent,'Win');
+  assert.equal(n.lastFlag.dataset.result,'win');
+  assert.equal(n.detailState.textContent,'Past call · not live');
+  assert.match(n.detailResult.textContent,/Win.*190 ms before/);
+  assert.equal(n.scoreRate.textContent,'100.0%');
+  assert.equal(n.outlook.textContent,'Analyzing…');
+  assert.ok(f.paint.some(t=>/Past:.*HIGHER.*Win/.test(t)));
+  n.backToLive.onclick();n.historyBtn.onclick();
+  const row=n.historyList.children[0].children[0];
+  assert.equal(row.children[2].textContent,'Win');
+  assert.equal(row.children[2].dataset.result,'win');
+  assert.equal(row.dataset.active,'no');
+  await n.pinBtn.onclick();
+});
+
+test('wins, losses, ties, skips, stale scores and disconnected storage are not conflated',async()=>{
+  const f=await fixture(),n=f.n;
+  for(const [result,offset_ms,word] of [['loss',55,'55 ms after'],['tie',0,'At expiry'],['skipped',null,'Incomplete data']]){
+    const data=frame(0);
+    Object.assign(data.history[0],{result,offset_ms});
+    f.reply({...data,score:score({losses:3,ties:1,skipped:2,scope:'session'})});
+    n.lastBtn.onclick();
+    assert.ok(n.detailResult.textContent.includes(word));
+    assert.equal(n.lastFlag.dataset.result,result);
+    assert.equal(n.scoreRate.textContent,'0.0%');
+    assert.match(n.scoreSince.textContent,/session only/);
+    n.backToLive.onclick();
+  }
+  f.reply({...frame(),score:score({wins:12345,losses:12345,scope:'cached'})});
+  assert.equal(n.scoreWins.textContent,'12,345');
+  assert.equal(n.scoreLosses.textContent,'12,345');
+  assert.equal(n.scoreRate.textContent,'50.0%');
+  assert.equal(n.stageStats.hidden,false);
+  assert.equal(n.stageWins.textContent,'12,345 wins');
+  assert.match(n.scoreSince.textContent,/sync unavailable/i);
+  for(const broken of [undefined,score({wins:-1}),score({losses:'30'}),score({since_ms:1e20}),score({scope:'wrong'})]){
+    f.reply({...frame(),score:broken});
+    assert.equal(n.scoreRate.textContent,'—');
+    assert.equal(n.scoreWins.textContent,'—');
+    assert.equal(n.stageStats.hidden,true);
+    assert.equal(n.outlook.textContent,'HIGHER');
+  }
+});
+
+test('both floating surfaces follow the score without reopening or fabricating trades',async()=>{
+  const first={...frame(0),score:score({wins:8,losses:12})};
+  const next={...frame(0),score:score({wins:9,losses:12})};
+  const f=await fixture({pip:true});
+  f.reply(first);
+  await f.n.pinBtn.onclick();
+  const strip=f.pop.document.body.children[3];
+  assert.equal(strip.hidden,false);
+  assert.deepEqual(strip.children.map(x=>x.textContent),['W 8','L 12','40.0% est.']);
+  f.reply(next);
+  assert.deepEqual(strip.children.map(x=>x.textContent),['W 9','L 12','42.9% est.']);
+  f.reply(frame(0));
+  assert.ok(strip.hidden);
+  await f.n.pinBtn.onclick();
+
+  const g=await fixture({platform:'tdesktop',video:true});
+  g.reply(first);
+  await g.n.pinBtn.onclick();
+  const video=g.doc.pictureInPictureElement;
+  assert.ok(g.paint.includes('W 8') && g.paint.includes('L 12'));
+  g.reply(next);
+  assert.ok(g.paint.includes('W 9'));
+  assert.ok(g.ink.every(p=>p.y>100 && p.y<=340));
+  assert.equal(g.doc.pictureInPictureElement,video);
+  await g.n.pinBtn.onclick();
+});
+
+test('disconnecting does not leave a pending score stuck on screen',async()=>{
+  const f=await fixture(),n=f.n;
+  const frameNow={...frame(),score:score({wins:6,losses:4,pending:true})};
+  f.reply(frameNow);
+  f.advance(2700);f.tick();
+  assert.match(n.scoreSince.textContent,/Last received/);
+  assert.equal(n.scoreRate.textContent,'60.0%');
+  assert.equal(n.scorePending.textContent,'—');
+  f.reply({...frameNow,server_ms:start+2700,sample_ms:start+2700,
+    fresh_until_ms:start+5150,held_ms:2700,trace:undefined});
+  assert.equal(n.scorePending.textContent,'1');
+  assert.match(n.scoreSince.textContent,/All tracked/);
+});
+
+test('a result for another call cannot be attached to the current history row',async()=>{
+  const f=await fixture(),n=f.n;
+  f.reply(frame(0));
+  for(const patch of [{issued_ms:start-1},{side:1},{offset_ms:1700},{result:'unexpected'}]){
+    f.reply({...frame(0),history:undefined,
+      last_result:{...call(-1,start-20000),offset_ms:0,result:'win',...patch}});
+    assert.equal(n.lastFlag.textContent,'Past');
+  }
 });
 
 test('outside Telegram there is no market connection, account read or writable button',async()=>{
@@ -159,6 +382,8 @@ test('outside Telegram there is no market connection, account read or writable b
   assert.equal(f.sockets.length,0);
   assert.equal(f.calls.length,0);
   assert.equal(f.n.launch.hidden,false);
+  f.n.realMode.onclick();
+  assert.ok(!f.saved.has(modePreference));
   await f.n.testBtn.onclick();
   assert.equal(f.calls.length,0);
 });
@@ -349,7 +574,7 @@ test('document PiP follows the signal, can show last, and stays active with pare
   f.advance(3500);
   f.reply({...frame(-1,start+6000),held_ms:6000});
   assert.match(side.textContent,/LOWER/);
-  assert.equal(head.children[0].textContent,'EUR/USD OTC · 5s');
+  assert.equal(head.children[0].textContent,'EUR/USD OTC · 5s · Demo');
   f.pop.close();
   assert.equal(f.sockets[0].closed,true);
 });

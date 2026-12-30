@@ -4,6 +4,7 @@ import copy
 import hashlib
 import hmac
 import json
+import threading
 import unittest
 from urllib.parse import urlencode
 from unittest.mock import patch
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 import httpx
 
 import app
-from activity import card_text, history_text, profile
+from activity import card_text, history_text, profile, score_text
 from live import BANNER_GAP, PRESENCE_SECONDS, WATCH_SECONDS, Live
 from starlette.websockets import WebSocketDisconnect
 from bot import Bot, validate_init_data
@@ -128,6 +129,85 @@ class Services:
 
 
 class DataTests(unittest.TestCase):
+    def test_scoring_once_for_both_directions_including_a_new_call_at_expiry(self):
+        end = NOW * 1000
+        for side in (1, -1):
+            for change, outcome in ((1, "win"), (-1, "loss"), (0, "tie")):
+                with self.subTest(side=side, change=change):
+                    w = market.Window()
+                    original = move(w, side, end)["call"]
+                    for i in range(1, 5):
+                        w.accept(point(end + i*1000, side * (5+i*change)))
+                        self.assertFalse(any(w.counts.values()))
+                    self.assertIsNone(w.view(end+5000)["call"])
+                    self.assertFalse(any(w.counts.values()))
+                    w.accept(point(end+5000, side * (5+5*change)))
+                    result = next(c for c in w.history if c["issued_ms"] == end)
+                    self.assertEqual(result["result"], outcome)
+                    self.assertEqual(result["offset_ms"], 0)
+                    self.assertEqual(w.counts[market.RESULT_FIELDS[outcome]], 1)
+                    self.assertEqual(sum(w.counts.values()), 1)
+                    self.assertNotIn("result", original)
+                    self.assertEqual(w.signals, 2 if change else 1)
+                    self.assertEqual(w.signals, sum(w.counts.values()) + bool(w.active))
+                    self.assertEqual(set(result), {"issued_ms","expires_ms","side","reason","result","offset_ms"})
+
+    def test_nearest_sample_chosen_by_time_not_price_never_before_bracket(self):
+        end = NOW * 1000
+        for early, late, outcome, offset in ((4800,6400,"win",-200), (3600,5150,"loss",150),
+                                              (4200,5800,"win",-800), (4000,6000,"win",-1000),
+                                              (3900,6100,"skipped",None)):
+            with self.subTest(early=early,late=late):
+                w = market.Window()
+                move(w)
+                for t in [1600,3200,early]:
+                    w.accept(point(end+t, 6))
+                self.assertFalse(any(w.counts.values()))
+                w.accept(point(end+late, 4))
+                old = next(c for c in w.history if c["issued_ms"] == end)
+                self.assertEqual((old["result"],old["offset_ms"]), (outcome,offset))
+                self.assertEqual(sum(w.counts.values()),1)
+
+    def test_interruption_bad_clock_and_stale_data_skip_without_fabricating_a_price(self):
+        end = NOW * 1000
+        for interrupt in ("leave", "gap", "reversal", "flat", "watermark"):
+            with self.subTest(interrupt=interrupt):
+                w = market.Window()
+                move(w)
+                if interrupt == "leave":
+                    w.clear("idle","")
+                elif interrupt == "gap":
+                    w.accept(point(end+1600,6))
+                    w.accept(point(end+3200,7))
+                    w.accept(point(end+4800,8))
+                    w.accept(point(end+7600,10))
+                elif interrupt == "reversal":
+                    w.accept(point(end-2, 10))
+                elif interrupt == "flat":
+                    w.accept(point(end+1600, 5, end))
+                    w.accept(point(end+3200, 5, end))
+                else:
+                    w.accept(point(end+500, 15, end-1))
+                w.clear("idle","")
+                w.clear("idle","")
+                self.assertEqual(w.counts, {"wins":0,"losses":0,"ties":0,"skipped":1})
+                self.assertEqual(w.history[0]["result"], "skipped")
+                self.assertIsNone(w.history[0]["offset_ms"])
+                self.assertIsNone(w._entry)
+                self.assertFalse(w.points)
+
+    def test_aggregate_outlives_the_48_row_history_and_cleared_price_window(self):
+        w = market.Window()
+        for i in range(601):
+            w.accept(point(NOW*1000+i*1000,i))
+        self.assertEqual(w.counts["wins"],119)
+        self.assertEqual(w.signals,120)
+        w.clear("idle","")
+        self.assertEqual(w.counts["skipped"],1)
+        self.assertEqual(len(w.history),48)
+        self.assertEqual(sum(w.counts.values()),w.signals)
+        self.assertEqual(w.since_ms,NOW*1000+5000)
+
     def test_price_only_current_verified_pair(self):
         self.assertEqual(market.current_price(price(), NOW), 1100020)
         for variation in [{"broker":"quotex"}, {"symbol":"EURUSD_otc"}, {"symbol":"fx.EURUSD"},
@@ -282,6 +362,168 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.bot.live.close()
         await self.net.client.aclose()
+
+    def finish_call(self, live, direction=1, result=1):
+        end = self.net.now * 1000
+        move(live.window,direction,end)
+        # Only change the last quote; no fresh direction on this same tick.
+        for dt in (1600,3200,4800,6400):
+            live.window.accept(point(end+dt,direction * (5 + (result if dt>=4800 else 0))))
+        # Leave space for the next fixture's five-second warmup.
+        self.net.now += 15
+        self.assertIsNone(live.window.active)
+        self.assertEqual(live.window.history[0]["offset_ms"],-200)
+        return end
+
+    async def test_shared_score_private_history_and_newest_only_result(self):
+        live = self.bot.live
+        before = live.snapshot(CHAT)
+        self.assertIn("Estimated win rate: —",score_text(before))
+        end = self.finish_call(live)
+        full = live.snapshot(CHAT)
+        self.assertEqual(full["history"][0]["result"],"win")
+        self.assertEqual(full["score"]["wins"],1)
+        self.assertEqual(full["score"]["since_ms"],end)
+        for _ in range(4):
+            small = live.snapshot("other",history=False)
+            self.assertNotIn("history",small)
+            self.assertEqual(small["last_result"],full["history"][0])
+            self.assertEqual(small["score"],full["score"])
+        self.assertIn("Past · Win",history_text(full))
+        self.assertNotIn("price",json.dumps(full["score"]))
+        self.assertNotIn("runs",json.dumps(full))
+        self.assertFalse(self.net.posted)
+
+    async def test_score_survives_cold_boot_and_does_not_create_a_subscriber(self):
+        await self.bot.vault.read()
+        live = self.bot.live
+        self.finish_call(live)
+        self.finish_call(live,-1,-1)
+        self.finish_call(live,1,0)
+        move(live.window,end=self.net.now*1000)
+        # Closing before the result must persist a skip as well.
+        await live.close()
+        self.assertNotIn("wins",self.net.doc["ciphertext"])
+        cold = self.net.bot()
+        await cold.vault.read()
+        self.assertEqual(cold.vault.state["users"],{})
+        self.assertFalse(cold.live.window.history)
+        s = cold.live.score.view()
+        self.assertEqual([s[k] for k in ("wins","losses","ties","skipped")],[1,1,1,1])
+        self.assertEqual(s["scope"],"total")
+        self.assertFalse(s["pending"])
+        self.assertNotIn("side",json.dumps(cold.vault.state[cold.live.score.key]))
+        self.assertNotIn("price",json.dumps(cold.vault.state[cold.live.score.key]))
+        await cold.receive(message("/stats"))
+        body = self.net.posted[-1][1]["text"]
+        self.assertIn("50.0% (2 decided)",body)
+        self.assertIn("Ties: 1 · Skipped: 1",body)
+        self.assertIn("Not broker results",body)
+        self.assertFalse(cold.live.active())
+        self.assertEqual(self.net.candle_requests,0)
+        other = Bot(TOKEN,self.net.client,api_key="fixture",clock=lambda: self.net.now, stream=True)
+        await other.vault.read()
+        self.assertEqual(other.live.score.view()["wins"],0)
+        await other.live.close()
+        await cold.live.close()
+
+    async def test_async_score_save_can_retry_an_unknown_commit_without_counting_twice(self):
+        live = self.bot.live
+        self.finish_call(live)
+        original = self.bot.vault.change
+        async def unconfirmed(apply):
+            await original(apply)
+            self.bot.vault.ready = False
+            raise StorageError("reply lost")
+        with patch.object(self.bot.vault,"change",unconfirmed):
+            live.publish()
+            await live.score.writer
+        self.assertEqual(live.score.view()["scope"],"cached")
+        self.assertEqual(live.score.view()["wins"],1)
+        self.finish_call(live)
+        await live.score.close()
+        cold = self.net.bot()
+        await cold.vault.read()
+        self.assertEqual(cold.live.score.view()["wins"],2)
+        await cold.live.close()
+
+    async def test_score_writes_merge_with_other_worker_and_settings_on_conflict(self):
+        other = self.net.bot()
+        await self.bot.vault.read()
+        await other.vault.read()
+        self.finish_call(self.bot.live,1,1)
+        self.finish_call(other.live,-1,-1)
+        await self.bot.receive(message("/start"))
+        await asyncio.gather(self.bot.live.score.close(),other.live.score.close())
+        self.finish_call(self.bot.live,1,1)
+        await self.bot.live.score.close()
+        await other.vault.read(force=True)
+        s = other.live.score.view()
+        self.assertEqual((s["wins"],s["losses"]),(2,1))
+        self.assertTrue(other.vault.state["users"][CHAT]["enabled"])
+        await other.live.close()
+
+    async def test_score_is_still_available_during_a_store_outage_and_resyncs(self):
+        live = self.bot.live
+        self.net.store_down = True
+        self.finish_call(live)
+        live.publish()
+        await live.score.writer
+        self.assertEqual(live.score.view()["scope"],"session")
+        self.assertEqual(live.score.view()["wins"],1)
+        await self.bot.receive(message("/stats"))
+        self.assertIn("This Render session only",self.net.posted[-1][1]["text"])
+        self.net.store_down = False
+        self.finish_call(live,1,-1)
+        await live.score.close()
+        self.assertEqual(live.score.view()["scope"],"total")
+        self.assertEqual(live.score.view()["losses"],1)
+        self.assertEqual(live.score.view()["wins"],1)
+
+    async def test_feed_stall_skips_once_without_waiting_for_next_quote(self):
+        async def quotes():
+            for i in range(6):
+                yield point(NOW*1000-5000+i*1000,i)
+            await asyncio.Event().wait()
+        self.bot.feed.quotes = quotes
+        live = self.bot.live
+        live.touch(CHAT,"a")
+        await asyncio.sleep(.04)
+        self.assertTrue(live.score.view()["pending"])
+        self.net.now += 3
+        live.publish()
+        await asyncio.sleep(.04)
+        self.assertFalse(live.score.view()["pending"])
+        self.assertEqual(live.score.view()["skipped"],1)
+        self.assertEqual(live.window.history[0]["result"],"skipped")
+        live.leave(CHAT,"a")
+        await asyncio.sleep(.04)
+        self.assertEqual(live.score.view()["skipped"],1)
+
+    async def test_storage_retry_after_last_viewer_leaves_never_starts_prices(self):
+        live = self.bot.live
+        self.net.store_down = True
+        move(live.window)
+        live.window.clear("idle", "Finished viewing")
+        live.score.backoff = .03
+        live.publish()
+        await live.score.writer
+        self.assertIsNotNone(live.score.retry)
+        self.net.store_down = False
+        for _ in range(100):
+            if self.net.doc["revision"]:
+                break
+            await asyncio.sleep(.01)
+        self.assertEqual(self.net.doc["revision"], 1)
+        self.assertIsNone(live.score.retry)
+        self.assertFalse(live.active())
+        self.assertIsNone(live._pump)
+        self.assertEqual(self.net.candle_requests, 0)
+        self.assertEqual(self.net.posted, [])
+        cold = self.net.bot()
+        await cold.vault.read()
+        self.assertEqual(cold.live.score.view()["skipped"], 1)
+        await cold.live.close()
 
     async def test_idempotent_private_start_no_automatic_spam(self):
         await self.bot.receive(message())
@@ -661,6 +903,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(s["symbol"], "EUR/USD OTC")
         self.assertFalse(s["scanning"])
         self.assertEqual(s["period_seconds"], 5)
+        self.assertTrue(s["score_tracking"])
+        self.assertEqual([s[k] for k in ("decided", "ties", "skipped")], [0, 0, 0])
+        self.assertNotIn("score",s)
+        self.assertNotIn("wins",s)
         self.assertEqual(self.net.candle_requests, 0)
         self.assertNotIn("evaluation", s)
         self.assertNotIn(CHAT, json.dumps(s))
@@ -697,6 +943,7 @@ class ApiTests(unittest.TestCase):
         guest = self.client.post("/api/me", json={}).json()
         self.assertNotIn("last_signal", guest)
         self.assertNotIn("history", guest)
+        self.assertNotIn("score", guest)
         self.assertNotIn("trace", guest)
         self.assertNotIn(CHAT, json.dumps(guest))
         self.assertNotIn("pin_id", json.dumps(guest))
@@ -717,9 +964,52 @@ class ApiTests(unittest.TestCase):
             self.assertNotIn(TOKEN,json.dumps(data))
             self.assertNotIn('"price"',json.dumps(data))
             self.assertNotIn('"user"',json.dumps(data))
+            self.assertEqual(data["score"]["wins"],0)
+            self.assertNotIn("runs",data["score"])
             ws.send_json({"session":"1"*24,"after":data["revision"]})
             self.assertIn(ws.receive_json()["phase"],("connecting","warming"))
             ws.send_json({"session":"1"*24,"leave":True})
+
+    def test_signed_socket_issues_resolves_and_delivers_one_incremental_score(self):
+        settle = threading.Event()
+
+        async def sample_path():
+            for i in range(6):
+                yield point(NOW*1000 - 5000 + i*1000, i)
+            while not settle.is_set():
+                await asyncio.sleep(.005)
+            for i in range(1, 6):
+                self.net.now = NOW + i
+                yield point(self.net.now * 1000, 5 + int(i == 5))
+            await asyncio.Event().wait()
+
+        self.bot.feed.quotes = sample_path
+        key = {"session": "e"*24}
+        with self.client.websocket_connect("/api/live", headers={"Origin": PUBLIC_URL}) as ws:
+            ws.send_json(dict(key, initData=auth()))
+            data = ws.receive_json()
+            for _ in range(4):
+                if data["call"]:
+                    break
+                ws.send_json(dict(key, after=data["revision"]))
+                data = ws.receive_json()
+            self.assertEqual(data["call"]["side"], 1)
+            self.assertEqual(data["history"][0]["issued_ms"], NOW*1000)
+            self.assertTrue(data["score"]["pending"])
+            self.assertEqual(data["score"]["wins"], 0)
+            settle.set()
+            ws.send_json(dict(key, after=data["revision"], last_ms=NOW*1000))
+            settled = ws.receive_json()
+            self.assertIsNone(settled["call"])
+            self.assertNotIn("history", settled)
+            self.assertEqual(settled["last_result"]["result"], "win")
+            self.assertEqual(settled["last_result"]["offset_ms"], 0)
+            self.assertFalse(settled["score"]["pending"])
+            self.assertEqual(settled["score"]["wins"], 1)
+            self.assertNotIn('"price"',json.dumps(settled))
+            self.assertNotIn(self.bot.live.score.run,json.dumps(settled))
+            ws.send_json(dict(key, leave=True))
+        self.assertEqual(self.net.posted, [])
 
     def test_socket_rejects_unsigned_and_other_origin(self):
         for origin, init in [(PUBLIC_URL,""),("https://example.org",auth())]:
@@ -731,7 +1021,11 @@ class ApiTests(unittest.TestCase):
 
     def test_signed_http_fallback_and_leave(self):
         body = {"initData":auth(),"session":"e"*24}
+        for field in ("score", "wins", "last_result", "mode"):
+            self.assertEqual(self.client.post("/api/live",json={**body,field:1}).status_code,422)
         data = self.client.post("/api/live",json=body).json()
+        self.assertEqual(data["score"]["losses"], 0)
+        self.assertNotIn("runs",data["score"])
         self.assertEqual(data["period_seconds"],5)
         self.assertEqual(data["symbol"],market.SYMBOL)
         self.assertIn(CHAT,self.bot.live.active())

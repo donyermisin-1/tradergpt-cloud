@@ -4,11 +4,13 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 import logging
+import secrets
 import time
 
 import httpx
 
 import market
+from vault import StorageError
 
 LOG = logging.getLogger(__name__)
 PRESENCE_SECONDS = 12
@@ -16,11 +18,94 @@ WATCH_SECONDS = 300
 BANNER_GAP = 15
 
 
+class SignalScore:
+    """Shared signal outcomes. No user, direction, quote, stake or account data."""
+    def __init__(self, window, kind, vault):
+        self.window = window
+        self.vault = vault
+        # A different sampling method or strategy must not inherit this rate.
+        self.key = "eurusd_otc_5s_score_v1_" + kind
+        self.run = secrets.token_hex(12)
+        self.saved = dict(window.counts)
+        self.writer = None
+        self.retry = None
+        self.backoff = 20
+
+    def _combined(self, record, counts, since):
+        # A lost PUT response can lead to a retry after a successful commit.
+        # Add only the increase over this process's last committed counters.
+        previous = record.get("runs", {}).get(self.run, {})
+        total = {k: record.get(k, 0) + n - previous.get(k, 0) for k, n in counts.items()}
+        first = record.get("since_ms")
+        total["since_ms"] = min(first, since) if first and since else first or since
+        return total
+
+    def view(self):
+        record = self.vault.state.get(self.key, {}) if self.vault else {}
+        totals = self._combined(record, self.window.counts, self.window.since_ms)
+        scope = "total" if self.vault and self.vault.ready else "cached" if record else "session"
+        return {**totals, "scope": scope, "pending": self.window.active is not None}
+
+    def schedule(self):
+        if (self.vault and self.vault.configured and self.saved != self.window.counts
+                and not self.writer and not self.retry):
+            self.writer = asyncio.create_task(self._flush())
+
+    def _retry(self):
+        self.retry = None
+        self.schedule()
+
+    async def _flush(self):
+        try:
+            while self.saved != self.window.counts:
+                counts = dict(self.window.counts)
+                since = self.window.since_ms
+
+                def update(state):
+                    record = state.get(self.key, {})
+                    totals = self._combined(record, counts, since)
+                    # Bounded retry markers for rolling deployments, not a log.
+                    runs = dict(record.get("runs", {}))
+                    runs.pop(self.run, None)
+                    runs[self.run] = counts
+                    state[self.key] = {**totals, "runs": dict(list(runs.items())[-8:])}
+
+                await self.vault.change(update)
+                self.saved = counts
+                self.backoff = 20
+        except StorageError:
+            pass
+        except Exception:
+            LOG.warning("Could not save signal totals")
+        finally:
+            self.writer = None
+        if self.saved != self.window.counts:
+            # The last viewer leaving can be what resolved a call. Retry the
+            # encrypted write even while idle, without reopening the feed.
+            self.retry = asyncio.get_running_loop().call_later(self.backoff, self._retry)
+            self.backoff = min(self.backoff * 2, 300)
+
+    async def close(self):
+        if self.retry:
+            self.retry.cancel()
+            self.retry = None
+        self.schedule()
+        try:
+            if self.writer:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self.writer, 9)
+        finally:
+            if self.retry:
+                self.retry.cancel()
+                self.retry = None
+
+
 class Live:
-    def __init__(self, feed, clock=time.time, dispatch=None, fault=None):
+    def __init__(self, feed, clock=time.time, dispatch=None, fault=None, *, vault=None):
         self.feed, self.clock = feed, clock
         self.dispatch, self.fault = dispatch, fault
         self.window = market.Window()
+        self.score = SignalScore(self.window, feed.kind, vault)
         self.viewers, self.watches = {}, {}
         self._changed, self._wake = asyncio.Event(), asyncio.Event()
         self._listeners = set()
@@ -30,6 +115,7 @@ class Live:
         self.last_heartbeat = None
 
     def publish(self):
+        self.score.schedule()
         self.serial += 1
         self._changed.set()
         self._changed = asyncio.Event()
@@ -88,9 +174,13 @@ class Live:
         data = self.window.view(now)
         result = {"symbol": market.SYMBOL, "instrument": market.INSTRUMENT, "period_seconds": 5,
                   "source": self.feed.kind, "server_ms": now, "revision": self.serial,
-                  "watch_until_ms": self.watch_until(chat), **data}
+                  "watch_until_ms": self.watch_until(chat), "score": self.score.view(), **data}
         if history:
             result["history"] = list(self.window.history)
+        elif self.window.history and "result" in self.window.history[0]:
+            # The top row can settle without a new signal ID. Don't resend all
+            # 48 rows or leave the last result waiting for the next direction.
+            result["last_result"] = self.window.history[0]
         return result
 
     def _spawn(self, coro):
@@ -160,7 +250,11 @@ class Live:
                     self.window.clear("connecting", "Connecting to Pocket Option prices.")
                     self.publish()
                     self._pump = asyncio.create_task(self._prices())
-                view = self.window.view(int(self.clock() * 1000))
+                now = int(self.clock() * 1000)
+                if self.window.active and now - self.window.points[-1].at > market.FRESH_MS:
+                    self.window.clear("delayed", "Waiting for a fresh quote.")
+                    self.publish()
+                view = self.window.view(now)
                 key = (view["phase"], (view["call"] or {}).get("issued_ms"))
                 if key != last_key or users != previous:
                     if self.dispatch:
@@ -180,6 +274,8 @@ class Live:
             self._supervisor.cancel()
             with suppress(asyncio.CancelledError):
                 await self._supervisor
+        self.window.clear("idle", "Open the scanner in Telegram.")
+        await self.score.close()
         pending = list(self._listeners)
         for task in pending:
             task.cancel()

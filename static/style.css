@@ -65,6 +65,7 @@ button:disabled,.switchRow input:disabled+.switch{opacity:.55;cursor:default}
 #topJump>span{display:grid}
 #topJump .icon{color:var(--gold);margin-left:2px}
 #topSide{font-size:16px;color:var(--accent);letter-spacing:-.4px}
+#modeLabel{color:var(--gold);font-size:10px;letter-spacing:.35px;margin-left:3px}
 .topClock{text-align:right;margin-left:auto}
 #topTime{font-size:16px}
 #topClose{margin-right:-7px}
@@ -84,22 +85,68 @@ button:disabled,.switchRow input:disabled+.switch{opacity:.55;cursor:default}
 /* One compact instrument strip. The cross-rate flags are inline vectors. */
 #view-signals{display:grid;gap:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(min-content,1.12fr) auto auto minmax(min-content,1fr) auto;
   height:calc(var(--vh) - var(--top) - var(--bar));min-height:min-content;padding-bottom:var(--dock)}
-.instrument{border-radius:15px;padding:7px 15px;gap:12px;min-height:clamp(50px,calc(var(--height) * .086),72px);background:linear-gradient(111deg,#111112,#0a0a0b)}
+.marketCard{padding:0;border-radius:17px;background:linear-gradient(130deg,#111112,#090909 78%)}
+.instrument{padding:7px 13px 7px 15px;gap:11px;min-height:clamp(50px,calc(var(--height) * .079),67px)}
 .instrument .stack{gap:1px}
 .flags{flex:none;width:45px;height:32px;display:block}
 .instrument h2{font-size:16px;letter-spacing:-.45px}
-.instrument small{font-size:11.5px;letter-spacing:.05px}
+.instrument small{display:flex;align-items:center;gap:7px;white-space:nowrap;font-size:11.5px;letter-spacing:.05px}
 .instrument .row{gap:8px}
-.instrumentMeta{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
-.modeSwitch{display:flex;align-items:center;padding:2px;border:1px solid #ffe3a32b;border-radius:9px;background:#050403c9;box-shadow:inset 0 0 0 1px #ffffff04}
-.modeSwitch button{min-width:37px;padding:3px 7px;border-radius:6px;color:#a9a198;font-size:10px;font-weight:720;letter-spacing:.15px;line-height:1.15}
-.modeSwitch button[aria-pressed=true]{color:#1b1309;background:linear-gradient(135deg,#fff1c8,#eeb05c);box-shadow:0 1px 5px #f4b85c35}
-.modeSwitch button:focus-visible{outline-offset:1px}
-.instrument small b{color:var(--gold);font-size:10px;letter-spacing:.4px}
+.period{display:flex;align-items:center;gap:4px;border-left:1px solid #ffffff26;padding-left:7px;line-height:1.05;color:var(--bright);font-weight:660}
+.period .icon{width:12px;height:12px;color:var(--gold)}
+/* The touch targets cover both halves including the space around the thumb. */
+.modeSwitch{position:relative;isolation:isolate;display:grid;grid-template-columns:1fr 1fr;flex:none;margin-left:auto;
+  width:clamp(104px,33vw,136px);min-height:clamp(36px,calc(var(--height) * .056),44px);border-radius:12px;
+  background:#030303;box-shadow:inset 0 0 0 1px #ffdc9d36,0 1px 0 #ffffff08}
+.modeSwitch::before{content:"";position:absolute;inset:4px calc(50% + 2px) 4px 4px;z-index:-1;pointer-events:none;border-radius:8px;
+  background:linear-gradient(115deg,#f3b461,#ffdfa0 65%,#ffe9bc);box-shadow:inset 0 1px 0 #fff4d085,0 1px 9px #fab65430;
+  transition:transform .24s var(--spring)}
+[data-account-mode=real] .modeSwitch::before{transform:translateX(calc(100% + 4px))}
+.modeSwitch button{border-radius:10px;color:#b6aea3;font-size:12.5px;font-weight:670;letter-spacing:-.12px;line-height:1.2}
+.modeSwitch button[aria-pressed=true]{color:#1c1207;font-weight:760}
+.modeSwitch button:focus-visible{outline-offset:0}
+
+/* A shared signal score, independent of Demo/Real and broker balances. */
+.scoreStrip{display:grid;position:relative;grid-template-columns:1fr 1fr 1.12fr;align-items:center;width:100%;
+  min-height:clamp(49px,calc(var(--height) * .081),68px);padding:5px 12px 7px 4px;border-radius:0 0 16px 16px;color:var(--gold);
+  background:radial-gradient(ellipse 32% 130% at 15% 100%,#2bfa9710,transparent),radial-gradient(ellipse 30% 130% at 47% 100%,#ff534715,transparent),#02020242}
+.scoreStrip:before{content:"";position:absolute;top:0;inset-inline:11px;height:1px;background:linear-gradient(90deg,#ffffff04,#ffda9c2b 50%,#ffffff04)}
+.scoreStrip>span{display:grid;justify-items:center;gap:3px;min-width:0}
+.scoreStrip>span+span{border-left:1px solid var(--hair)}
+.scoreStrip b{display:block;line-height:1.1;font-size:clamp(20px,calc(var(--height) * .033),27px);font-weight:720;letter-spacing:-.7px;white-space:nowrap}
+.scoreStrip b[data-long=yes]{font-size:clamp(14px,4vw,19px);letter-spacing:-.4px}
+.scoreStrip small{font-size:9.5px;color:#c0b9b0;letter-spacing:.72px;text-transform:uppercase;font-weight:640;line-height:1.2;white-space:nowrap}
+.scoreStrip>.icon{position:absolute;right:8px;width:14px;height:14px;color:#cbb699}
+.win,[data-result=win]{color:var(--mint)}
+.loss,[data-result=loss]{color:var(--red)}
+.tag[data-result=win]{color:var(--mint);background:#62ebac15}
+.tag[data-result=loss]{color:var(--red);background:#ff746a16}
+.scoreStrip .win b{text-shadow:0 0 15px #62ebac40}
+.scoreStrip .loss b{text-shadow:0 0 15px #ff746a3b}
+#scoreSince{margin-top:4px;font-size:12px}
+.scorePanel{margin:18px 0 13px;padding:18px 17px 15px;border-radius:17px;border:1px solid #443725;
+  background:radial-gradient(ellipse at 15% -50%,#452c12ad,transparent 78%),#090807}
+.rateSummary,.scoreSplit,.scoreExtras,#historyScore,.stageStats{display:flex;align-items:center;gap:10px}
+.rateSummary{justify-content:space-between}
+#scorePercent{font-size:clamp(29px,9.3vw,42px);font-weight:740;letter-spacing:-1.4px;line-height:1;color:var(--bright)}
+.rateSummary>span{font-size:12px;font-weight:640;text-align:right;line-height:1.35}
+.rateSummary small,.scoreExtras small{display:block;font-size:11.5px;font-weight:480}
+.scoreMeter{margin:17px 0 9px;background:#27221d;border-radius:99px;overflow:hidden;height:6px}
+.scoreMeter[data-ready=yes]{background:var(--red)}
+.scoreMeter>i{display:block;background:var(--mint);width:var(--win,0%);height:100%;transition:width .35s var(--ease)}
+.scoreSplit{justify-content:space-between;font-size:13px}
+.scoreSplit b{font-weight:640}
+.scoreExtras{padding:3px 0 4px;text-align:center;gap:0}
+.scoreExtras>div{flex:1;min-width:0}
+.scoreExtras>div+div{border-left:1px solid var(--hair)}
+.scoreExtras b{font-weight:680;font-size:18px}
+#scoreSheet .explainer p{margin-top:8px;font-size:12.5px}
+#historyScore{color:var(--gold);font-size:12.5px;font-weight:650;min-height:38px;gap:3px;padding:0 3px 0 10px}
+#historyScore .icon{width:14px;height:14px}
+.stageStats{margin:11px 0 0;gap:0;font-weight:630;font-size:11px;line-height:1.2;font-variant-numeric:tabular-nums}
+.stageStats>span+span{margin-left:10px;border-left:1px solid #ffda9836;padding-left:10px}
 .otc,.tag,.eyebrow,.status{font-weight:680;letter-spacing:.58px;font-size:10px;line-height:1.35;text-transform:uppercase}
 .otc{padding:1px 5px;border:1px solid #ffe3a32b;color:#edcc94;background:#efa84a0c;border-radius:5px;font-size:9px}
-.period{margin-left:auto;display:flex;align-items:center;gap:6px;font-weight:650;font-size:13px;color:#f7e4c5;padding:6px 9px;background:#ffffff07;border-radius:10px;border:1px solid #ffffff0d}
-.period .icon{width:15px;height:15px;color:var(--gold)}
 
 /* Scanner and market movement */
 .hero{display:flex;flex-direction:column;--space:clamp(12px,3.6vw,18px);position:relative;isolation:isolate;overflow:hidden;border-radius:21px;padding:0;margin-top:clamp(8px,calc(var(--height)*.014),13px);background:radial-gradient(ellipse 76% 95% at 12% 5%,#3c250e61,transparent 77%),linear-gradient(155deg,#100e0c,#080808 72%) padding-box;border:1px solid #51402a;box-shadow:inset 0 1px 0 #f8d39712,0 5px 22px #0009;transition:border-color .3s ease}
@@ -205,6 +252,7 @@ button:disabled,.switchRow input:disabled+.switch{opacity:.55;cursor:default}
 }
 @media(forced-colors:active){
   .hero[data-tone=wait] #outlook,#signalWord{-webkit-text-fill-color:currentColor;filter:none}
+  .modeSwitch button[aria-pressed=true]{border:2px solid Highlight;text-decoration:underline}
 }
 .windowStamp{font-size:13.5px;font-weight:610;color:#ffe5b8;margin:clamp(12px,calc(var(--height)*.025),21px) 0 4px;letter-spacing:.1px}
 #signalReason{font-size:12px;color:#e2d8c7}
@@ -315,6 +363,10 @@ dialog .switchRow{padding:17px 0;border-bottom:1px solid var(--hair)}
 .pip .timer{font-size:clamp(10px,4.2vw,14px);font-weight:560;color:#ebe0cc}
 .pip .pair button{font-size:clamp(10px,3.8vw,13px);font-weight:630;border:1px solid #f2c57f38;border-radius:9px;color:var(--gold);background:#ffdc8909;padding:6px 9px}
 .pip .pair button:focus-visible{outline-offset:1px}
+.pipScore{display:flex;align-items:center;gap:12px;font-size:clamp(10px,4vw,14px);line-height:1.2;white-space:nowrap}
+.pipScore .estimate{margin-left:auto;color:var(--gold)}
+@media(max-height:145px){.pipScore{display:none}}
+@media(max-width:250px){.pipScore .estimate{display:none}}
 
 @keyframes enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes drop{from{opacity:0;transform:translateY(-16px)}}
@@ -334,6 +386,8 @@ dialog .switchRow{padding:17px 0;border-bottom:1px solid var(--hair)}
 @media(hover:hover){button:not(:disabled):hover,.btn:hover{filter:brightness(1.11)}.iconBtn:hover{background:#ffffff0b}.metric:hover,.route:hover{border-color:#72522f}}
 @media(max-width:370px){
   :root{--gap:9px;--pad:14px;--gutter:11px}
+  .instrument{gap:8px;padding-inline:10px}.instrument .flags{width:40px}
+  .modeSwitch button{font-size:12px}
   .readout{gap:9px;padding-inline:11px}.dial{width:42px}
   #reason{font-size:10.8px}.status{padding:4px 6px;font-size:8.5px;max-width:71px}
   .metric{padding:10px 9px}.metricHead{gap:4px}.metricHead .icon{width:13px;height:13px}.metricHead b{font-size:10.5px}
@@ -345,19 +399,34 @@ dialog .switchRow{padding:17px 0;border-bottom:1px solid var(--hair)}
   .btn{font-size:13px;padding-inline:9px;gap:6px}.switchRow{gap:9px}
 }
 @media(max-width:330px){
+  .scoreStrip small{font-size:8.5px;letter-spacing:.4px}.scoreStrip>.icon{right:5px}
   .brand{gap:5px}.logo{width:24px;height:24px}h1{font-size:17px}
   .dial{width:37px}.readout{gap:8px}#outlook{font-size:18px}
   .metricHead .icon{display:none}.metric{padding:9px}.metrics{gap:6px}.metricHead{font-size:11.5px}
-  .instrument{padding-inline:11px}.instrument h2{font-size:15px}
+  .instrument{padding-inline:9px;gap:7px}.instrument .flags{width:36px}.instrument h2{font-size:15px}
+  .instrument small{gap:5px}.period{padding-left:5px;gap:3px}
+  #topJump small{font-size:10px}
   #timeLabel{max-width:90px}.timing{font-size:10px}.last .icon{display:none}
   #moves span:nth-child(n+6){display:none}.route{gap:7px;padding:12px}
   .last{gap:4px}#lastSide{font-size:10.5px}#lastTime{font-size:10px}
   .status{max-width:62px}.stack strong{font-size:13px}
   .detailDirection .icon{width:26px;height:26px}
 }
+@media(max-width:310px){.instrument .flags{display:none}}
+@media(min-height:676px) and (max-height:785px){
+  .last{min-height:40px}.sectionHead{min-height:37px}
+  .metric{padding-block:8px;gap:4px}.metric .chart,#activityBars{min-height:21px}
+  .metrics{grid-template-rows:repeat(2,minmax(57px,1fr));gap:8px}
+  .primaryPlot{min-height:38px}.readout{min-height:65px;padding-block:9px 3px}
+  .sourceNote{margin-top:7px}
+}
+@media(min-height:676px) and (max-height:710px){.sourceNote{display:none}}
 @media(max-height:675px){
   :root{--bar:48px;--nav:53px;--action:43px}
   .instrument{padding-block:6px;min-height:49px}.instrument .stack{gap:0}
+  .scoreStrip{padding-block:5px;min-height:45px}.scoreStrip b{font-size:20px}
+  .scoreStrip>span{gap:2px}.scoreStrip small{font-size:9px}
+  .stageStats{margin-top:7px}
   .hero{margin-top:8px}.readout{min-height:62px;padding-block:9px 4px}.dial{max-width:44px}
   .primaryPlot{min-height:39px;margin-block:3px}
   .timing{min-height:26px}.last{min-height:37px}.sectionHead{min-height:34px}
@@ -369,20 +438,41 @@ dialog .switchRow{padding:17px 0;border-bottom:1px solid var(--hair)}
   #signalWord{font-size:clamp(40px,12vw,52px)}
   .windowStamp,.returnTag{margin-top:11px}
 }
-@media(max-height:610px){
+@media(max-height:633px){
   .sourceNote{display:none}
-  #view-signals{padding-bottom:calc(var(--dock) + 5px)}
-  .sectionHead{min-height:32px}.metric{padding-block:7px}
+  #scoreSheet{padding:12px 16px calc(13px + var(--bottom))}
+  .scorePanel{padding:13px 15px;margin:12px 0 8px}
+  .scoreMeter{margin:12px 0 6px}
+  #scoreSheet .explainer{padding-top:10px;margin-top:9px}
+  #scoreSheet .explainer p{margin-top:6px;font-size:12px;line-height:1.4}
+  .metric{padding-block:7px;gap:4px}
+  .metrics{grid-template-rows:repeat(2,minmax(54px,1fr))}
+  .metric .chart,#activityBars{min-height:20px}
+  .stageStats{display:none}
 }
-@media(max-height:550px){
+@media(max-height:610px){
+  .metrics{grid-template-rows:repeat(2,minmax(49px,1fr));gap:7px}
+  .metric .chart,#activityBars{min-height:17px}
+  .primaryPlot{min-height:32px}
+  .scoreStrip{min-height:41px;padding-block:4px}.scoreStrip b{font-size:18px}
+  #view-signals{padding-bottom:calc(var(--dock) + 5px)}
+  .sectionHead{min-height:32px}
+}
+@media(max-height:584px){
+  .last{min-height:34px}.sectionHead{min-height:30px}
+  .metric{padding-block:6px;gap:3px}
+  .timing{min-height:23px}
+  .readout{min-height:56px;padding-block:6px 2px}
+  .hero{margin-top:6px}.primaryPlot{margin-block:2px;min-height:29px}
+  .instrument{padding-block:4px;min-height:45px}
+  .readout .dial{width:38px}
+}
+@media(max-height:565px){
   :root{--bar:43px;--nav:44px;--action:40px}
   .tabs button{flex-direction:row;gap:6px}.tabs .icon{width:16px;height:16px}
-  .readout{min-height:56px;padding-block:7px 2px}.hero{margin-top:6px}
-  .metrics{grid-template-rows:repeat(2,minmax(55px,1fr))}
-  .instrument{min-height:45px;padding-block:5px}
+  .metrics{grid-template-rows:repeat(2,minmax(46px,1fr))}
   .last{min-height:33px}.sectionHead{min-height:28px}
-  .primaryPlot{min-height:30px}.timing{min-height:22px}.metric{padding-block:6px}
-  .readout .dial{width:38px}#outlook{font-size:19px}
+  .timing{min-height:22px}#outlook{font-size:19px}
   #topJump{min-height:42px}.topClock small,#topJump small{font-size:10px}
 }
 @media(max-height:510px){
